@@ -1,5 +1,16 @@
 export { analyze, compile, type CompileOptions, type CompileResult } from "./compiler";
 export { STATIONEERS_GAME_LIMITS, type TargetLimits } from "./core/target";
+export {
+	environmentFromData,
+	getDeviceDefinition,
+	loadIcxEnvironmentForFile,
+	selectHousingEnvironment,
+	type IcxDeviceBinding,
+	type IcxDeviceDefinition,
+	type IcxDeviceProperty,
+	type IcxEnvironment,
+	type IcxHousingEnvironment,
+} from "./environment";
 export type { Diagnostic, DiagnosticSeverity, SourceSpan } from "./core/diagnostics";
 export type { GeneratedLine, GeneratedOutput, SourceMapEntry } from "./backend/generator";
 export type {

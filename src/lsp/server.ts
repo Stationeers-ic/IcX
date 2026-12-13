@@ -7,8 +7,10 @@ import {
 	type InitializeParams,
 	type InitializeResult,
 } from "vscode-languageserver/node";
+import { fileURLToPath } from "node:url";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import { compile, type CompileResult } from "../compiler";
+import { loadIcxEnvironmentForFile } from "../environment";
 import {
 	completions,
 	definition,
@@ -29,7 +31,8 @@ const cache = new Map<string, { version: number; result: Promise<CompileResult> 
 function getResult(document: TextDocument): Promise<CompileResult> {
 	const cached = cache.get(document.uri);
 	if (cached?.version === document.version) return cached.result;
-	const result = compile(document.getText());
+	const environment = document.uri.startsWith("file:") ? loadIcxEnvironmentForFile(fileURLToPath(document.uri)) : undefined;
+	const result = compile(document.getText(), { environment });
 	cache.set(document.uri, { version: document.version, result });
 	return result;
 }
@@ -58,6 +61,14 @@ documents.onDidChangeContent(async ({ document }) => {
 documents.onDidClose(({ document }) => {
 	cache.delete(document.uri);
 	void connection.sendDiagnostics({ uri: document.uri, diagnostics: [] });
+});
+
+connection.onDidChangeWatchedFiles(async () => {
+	for (const document of documents.all()) {
+		cache.delete(document.uri);
+		const result = await getResult(document);
+		await connection.sendDiagnostics({ uri: document.uri, diagnostics: toLspDiagnostics(document, result) });
+	}
 });
 
 connection.onCompletion(async (params) => {

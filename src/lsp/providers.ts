@@ -17,6 +17,7 @@ import {
 import { TextDocument } from "vscode-languageserver-textdocument";
 import {
 	findReferenceAt,
+	deviceBindingForName,
 	visibleVariablesAt,
 	type AnalysisResult,
 	type HousingUnit,
@@ -25,10 +26,12 @@ import {
 import type { CompileResult } from "../compiler";
 import { CONSTANT_NAMES, INSTRUCTION_SET, isDeviceName, LOGIC_NAMES } from "../ic10-metadata";
 import { INSTRUCTIONS } from "@stationeers-ic/ic10";
+import { getDeviceDefinition, type IcxDeviceBinding, type IcxDeviceProperty } from "../environment";
+import type { MemberExpression } from "../syntax/ast";
 
 const keywords = ["var", "in", "if", "else", "endif", "while", "endwhile", "for", "endfor", "break", "continue", "housing", "remote", "via", "true", "false"];
 const tokenTypes = ["keyword", "variable", "function", "property", "number", "comment", "string", "operator", "type"];
-const tokenModifiers = ["declaration", "definition", "readonly"];
+const tokenModifiers = ["declaration", "definition", "readonly", "writeonly", "deprecated"];
 
 export const semanticTokensLegend = { tokenTypes, tokenModifiers };
 
@@ -49,7 +52,14 @@ export function toLspDiagnostics(document: TextDocument, result: CompileResult):
 export function completions(document: TextDocument, position: TextDocumentPositionParams["position"], result: CompileResult): CompletionItem[] {
 	const offset = document.offsetAt(position);
 	const before = document.getText(Range.create(position.line, 0, position.line, position.character));
-	if (/\.[A-Za-z0-9_]*$/.test(before)) {
+	const housing = housingAt(result.analysis, offset);
+	const memberMatch = before.match(/([A-Za-z_][A-Za-z0-9_]*|d[0-5]|db)\.[A-Za-z0-9_]*$/);
+	if (memberMatch) {
+		const binding = housing ? deviceBindingForName(housing, memberMatch[1]!) : undefined;
+		const definition = binding ? getDeviceDefinition(binding.prefabName) : undefined;
+		if (binding && definition) {
+			return definition.properties.map((property) => propertyCompletion(memberMatch[1]!, binding, property));
+		}
 		return LOGIC_NAMES.map((name) => ({
 			label: name,
 			kind: CompletionItemKind.Property,
@@ -57,7 +67,6 @@ export function completions(document: TextDocument, position: TextDocumentPositi
 			documentation: { kind: MarkupKind.Markdown, value: `\`\`\`ic10\nl r14 d0 ${name}\ns d0 ${name} r14\n\`\`\`` },
 		}));
 	}
-	const housing = housingAt(result.analysis, offset);
 	const items: CompletionItem[] = keywords.map((keyword) => ({ label: keyword, kind: CompletionItemKind.Keyword }));
 	for (const [name, instruction] of Object.entries(INSTRUCTIONS)) {
 		items.push({
@@ -90,6 +99,17 @@ export function completions(document: TextDocument, position: TextDocumentPositi
 
 export function hover(document: TextDocument, position: TextDocumentPositionParams["position"], result: CompileResult): Hover | undefined {
 	const offset = document.offsetAt(position);
+	const housing = housingAt(result.analysis, offset);
+	const member = housing ? result.analysis.members.find((candidate) => candidate.span.start <= offset && offset <= candidate.span.end) : undefined;
+	if (member && housing && member.object.kind === "Identifier") {
+		const binding = deviceBindingForName(housing, member.object.name);
+		if (binding) {
+			return {
+				contents: { kind: MarkupKind.Markdown, value: deviceHoverMarkdown(member, binding) },
+				range: Range.create(document.positionAt(member.span.start), document.positionAt(member.span.end)),
+			};
+		}
+	}
 	const reference = findReferenceAt(result.analysis, offset);
 	if (!reference) return undefined;
 	const symbol = reference.symbol;
@@ -193,7 +213,10 @@ export function semanticTokens(document: TextDocument, result: CompileResult): {
 					if (reference.symbol.declaration.name.span.start === offset) modifier = 1;
 				} else if (reference?.symbol.kind === "alias") type = tokenTypes.indexOf("type");
 				else if (reference?.symbol.kind === "define") type = tokenTypes.indexOf("number");
-				else if (before.endsWith(".")) type = tokenTypes.indexOf("property");
+				else if (before.endsWith(".")) {
+					type = tokenTypes.indexOf("property");
+					modifier = propertyTokenModifiers(result, offset);
+				}
 				else if (INSTRUCTION_SET.has(value.toLowerCase())) type = tokenTypes.indexOf("function");
 				else if (isDeviceName(value)) type = tokenTypes.indexOf("type");
 				else type = tokenTypes.indexOf("variable");
@@ -223,6 +246,59 @@ export function formatting(document: TextDocument, result: CompileResult): TextE
 		return output;
 	});
 	return [TextEdit.replace(Range.create(document.positionAt(0), document.positionAt(document.getText().length)), formatted.join("\n"))];
+}
+
+function propertyTokenModifiers(result: CompileResult, offset: number): number {
+	const housing = housingAt(result.analysis, offset);
+	const member = result.analysis.members.find((candidate) => candidate.property.span.start === offset);
+	let modifiers = 0;
+	if (housing && member?.object.kind === "Identifier") {
+		const binding = deviceBindingForName(housing, member.object.name);
+		const definition = binding ? getDeviceDefinition(binding.prefabName) : undefined;
+		const property = definition?.properties.find((candidate) => candidate.name === member.property.name);
+		if (binding && !property) modifiers |= 1 << 4;
+		if (property?.canRead && !property.canWrite) modifiers |= 1 << 2;
+		if (property?.canWrite && !property.canRead) modifiers |= 1 << 3;
+	}
+	if (result.diagnostics.some((diagnostic) => diagnostic.span.start === offset && ["ICX240", "ICX241", "ICX242"].includes(diagnostic.code))) {
+		modifiers |= 1 << 4;
+	}
+	return modifiers;
+}
+
+function propertyCompletion(device: string, binding: IcxDeviceBinding, property: IcxDeviceProperty): CompletionItem {
+	const permissions = [property.canRead ? "Read" : "", property.canWrite ? "Write" : ""].filter(Boolean).join(" | ");
+	return {
+		label: property.name,
+		kind: CompletionItemKind.Property,
+		detail: `${binding.prefabName} · ${permissions}`,
+		labelDetails: { detail: ` ${permissions}` },
+		documentation: { kind: MarkupKind.Markdown, value: propertyMarkdown(device, binding, property) },
+		sortText: `${property.canWrite ? 0 : 1}_${property.name}`,
+	};
+}
+
+function deviceHoverMarkdown(member: MemberExpression, binding: IcxDeviceBinding): string {
+	const definition = getDeviceDefinition(binding.prefabName);
+	if (!definition) return `### ${member.object.kind === "Identifier" ? member.object.name : "device"}\n\nUnknown prefab \`${binding.prefabName}\``;
+	const property = definition.properties.find((candidate) => candidate.name === member.property.name);
+	const device = member.object.kind === "Identifier" ? member.object.name : "device";
+	if (!property) {
+		return `### ${device} → ${definition.title}\n\n\`${binding.prefabName}\` не поддерживает \`${member.property.name}\`.`;
+	}
+	return `### ${definition.title}.${property.name}\n\nPrefab: \`${binding.prefabName}\`\n\n${propertyMarkdown(device, binding, property)}`;
+}
+
+function propertyMarkdown(device: string, binding: IcxDeviceBinding, property: IcxDeviceProperty): string {
+	const permissions = [property.canRead ? "**Read**" : "", property.canWrite ? "**Write**" : ""].filter(Boolean).join(" · ");
+	const examples: string[] = [];
+	if (property.canRead) examples.push(`var value = ${device}.${property.name}`);
+	if (property.canWrite) {
+		examples.push(`${device}.${property.name}(value)`);
+		examples.push(`${device}.${property.name} = value`);
+		examples.push(`${device}.${property.name}()  # записывает 1`);
+	}
+	return `${binding.prefabName} · ${permissions}\n\n\`\`\`icx\n${examples.join("\n")}\n\`\`\``;
 }
 
 function housingAt(analysis: AnalysisResult, offset: number): HousingUnit | undefined {

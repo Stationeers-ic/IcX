@@ -3,12 +3,14 @@ import { CONSTANT_SET, IC10_KEYWORDS, isDeviceName, isLogicName, isRegisterName,
 import type {
 	Expression,
 	HousingStatement,
+	MemberExpression,
 	Program,
 	RawStatement,
 	RemoteStatement,
 	Statement,
 	VariableDeclaration,
 } from "../syntax/ast";
+import { getDeviceDefinition, selectHousingEnvironment, type IcxDeviceBinding, type IcxEnvironment, type IcxHousingEnvironment } from "../environment";
 import type { VariableLocation } from "../backend/locations";
 
 export interface VariableSymbol {
@@ -74,6 +76,7 @@ export interface HousingUnit {
 	remoteSlots: number;
 	localSlots: number;
 	needsStack: boolean;
+	environment?: IcxHousingEnvironment;
 }
 
 export interface AnalysisResult {
@@ -84,6 +87,7 @@ export interface AnalysisResult {
 	declarations: SymbolReference[];
 	bodyScopes: Map<Statement[], Scope>;
 	rawReferences: Map<RawStatement, SymbolReference[]>;
+	members: MemberExpression[];
 }
 
 interface WalkContext {
@@ -92,8 +96,8 @@ interface WalkContext {
 	loopDepth: number;
 }
 
-export function analyzeAst(ast: Program, parserDiagnostics: Diagnostic[]): AnalysisResult {
-	const analyzer = new Analyzer(ast, parserDiagnostics);
+export function analyzeAst(ast: Program, parserDiagnostics: Diagnostic[], environment?: IcxEnvironment): AnalysisResult {
+	const analyzer = new Analyzer(ast, parserDiagnostics, environment);
 	return analyzer.run();
 }
 
@@ -104,8 +108,9 @@ class Analyzer {
 	private readonly declarations: SymbolReference[] = [];
 	private readonly bodyScopes = new Map<Statement[], Scope>();
 	private readonly rawReferences = new Map<RawStatement, SymbolReference[]>();
+	private readonly members: MemberExpression[] = [];
 
-	constructor(private readonly ast: Program, parserDiagnostics: Diagnostic[]) {
+	constructor(private readonly ast: Program, parserDiagnostics: Diagnostic[], private readonly environment?: IcxEnvironment) {
 		this.diagnostics = [...parserDiagnostics];
 	}
 
@@ -122,6 +127,7 @@ class Analyzer {
 			this.createHousing(undefined, this.ast.body, this.ast.span);
 		}
 		for (const housing of this.housings) {
+			housing.environment = selectHousingEnvironment(this.environment, housing.name);
 			this.bodyScopes.set(housing.body, housing.scope);
 			this.walkStatements(housing.body, { housing, scope: housing.scope, loopDepth: 0 });
 		}
@@ -135,6 +141,7 @@ class Analyzer {
 			declarations: this.declarations,
 			bodyScopes: this.bodyScopes,
 			rawReferences: this.rawReferences,
+			members: this.members,
 		};
 	}
 
@@ -261,7 +268,7 @@ class Analyzer {
 		}
 	}
 
-	private walkExpression(expression: Expression, context: WalkContext, usage: "read" | "statement"): void {
+	private walkExpression(expression: Expression, context: WalkContext, usage: "read" | "statement" | "write"): void {
 		switch (expression.kind) {
 			case "Identifier": {
 				const symbol = this.resolveVariable(context.scope, expression.name);
@@ -294,6 +301,7 @@ class Analyzer {
 			case "MemberExpression": {
 				const fullName = expression.object.kind === "Identifier" ? `${expression.object.name}.${expression.property.name}` : "";
 				if (fullName && CONSTANT_SET.has(fullName)) return;
+				this.members.push(expression);
 				if (expression.object.kind === "Identifier") {
 					const object = expression.object;
 					const variable = this.resolveVariable(context.scope, object.name);
@@ -307,7 +315,13 @@ class Analyzer {
 					this.walkExpression(expression.object, context, "read");
 				}
 				if (!isLogicName(expression.property.name)) {
-					this.diagnostics.push(error("ICX208", `Неизвестный LogicType ${expression.property.name}`, expression.property.span, context.housing.name));
+					const suggestion = closestProperty(expression.property.name, LOGIC_NAMES);
+					this.diagnostics.push(error("ICX208", `Неизвестный LogicType ${expression.property.name}${suggestion ? `; возможно, ${suggestion}` : ""}`, expression.property.span, context.housing.name));
+					return;
+				}
+				if (expression.object.kind === "Identifier") {
+					const binding = deviceBindingForName(context.housing, expression.object.name);
+					if (binding) this.validateDeviceProperty(expression, binding, usage, context.housing);
 				}
 				return;
 			}
@@ -330,7 +344,7 @@ class Analyzer {
 					return;
 				}
 				if (expression.callee.kind === "MemberExpression") {
-					this.walkExpression(expression.callee, context, "statement");
+					this.walkExpression(expression.callee, context, "write");
 					if (expression.arguments.length > 1) {
 						this.diagnostics.push(error("ICX211", "Команда устройства принимает не более одного аргумента", expression.span, context.housing.name));
 					}
@@ -382,7 +396,7 @@ class Analyzer {
 			return;
 		}
 		if (expression.kind === "MemberExpression") {
-			this.walkExpression(expression, context, "statement");
+			this.walkExpression(expression, context, "write");
 			return;
 		}
 		this.diagnostics.push(error("ICX215", "Присваивание возможно только в переменную или свойство устройства", expression.span, context.housing.name));
@@ -490,6 +504,37 @@ class Analyzer {
 		return housing.aliases.get(expression.name)?.target;
 	}
 
+	private validateDeviceProperty(
+		expression: MemberExpression,
+		binding: IcxDeviceBinding,
+		usage: "read" | "statement" | "write",
+		housing: HousingUnit,
+	): void {
+		const definition = getDeviceDefinition(binding.prefabName);
+		if (!definition) {
+			this.diagnostics.push(error("ICX243", `Prefab ${binding.prefabName} отсутствует в каталоге устройств`, expression.span, housing.name));
+			return;
+		}
+		const property = definition.properties.find((candidate) => candidate.name === expression.property.name);
+		if (!property) {
+			const names = definition.properties.map((candidate) => candidate.name);
+			const suggestion = closestProperty(expression.property.name, names);
+			this.diagnostics.push(error(
+				"ICX240",
+				`${binding.prefabName} не поддерживает ${expression.property.name}${suggestion ? `; возможно, ${suggestion}` : ""}`,
+				expression.property.span,
+				housing.name,
+			));
+			return;
+		}
+		if (usage === "read" && !property.canRead) {
+			this.diagnostics.push(error("ICX241", `${binding.prefabName}.${property.name} доступен только для записи`, expression.property.span, housing.name));
+		}
+		if (usage === "write" && !property.canWrite) {
+			this.diagnostics.push(error("ICX242", `${binding.prefabName}.${property.name} доступен только для чтения`, expression.property.span, housing.name));
+		}
+	}
+
 	private runStaticChecks(): void {
 		for (const housing of this.housings) {
 			for (const symbol of housing.variables) {
@@ -538,6 +583,37 @@ class Analyzer {
 		symbol.references.push(reference);
 		return reference;
 	}
+}
+
+export function deviceBindingForName(housing: HousingUnit, name: string): IcxDeviceBinding | undefined {
+	const target = housing.aliases.get(name)?.target ?? name;
+	return housing.environment?.devices[target.toLowerCase()];
+}
+
+export function closestProperty(name: string, candidates: string[]): string | undefined {
+	const lower = name.toLowerCase();
+	const exactCaseInsensitive = candidates.find((candidate) => candidate.toLowerCase() === lower);
+	if (exactCaseInsensitive) return exactCaseInsensitive;
+	let best: { name: string; distance: number } | undefined;
+	for (const candidate of candidates) {
+		const distance = editDistance(lower, candidate.toLowerCase());
+		if (!best || distance < best.distance) best = { name: candidate, distance };
+	}
+	return best && best.distance <= Math.max(2, Math.floor(name.length / 3)) ? best.name : undefined;
+}
+
+function editDistance(a: string, b: string): number {
+	const row = Array.from({ length: b.length + 1 }, (_, index) => index);
+	for (let i = 1; i <= a.length; i++) {
+		let diagonal = row[0]!;
+		row[0] = i;
+		for (let j = 1; j <= b.length; j++) {
+			const previous = row[j]!;
+			row[j] = Math.min(row[j]! + 1, row[j - 1]! + 1, diagonal + (a[i - 1] === b[j - 1] ? 0 : 1));
+			diagonal = previous;
+		}
+	}
+	return row[b.length]!;
 }
 
 export function findReferenceAt(analysis: AnalysisResult, offset: number): SymbolReference | undefined {

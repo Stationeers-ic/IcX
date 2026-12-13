@@ -4,11 +4,13 @@ import { allocateVariables } from "./backend/allocator";
 import { generateIc10, type GeneratedOutput } from "./backend/generator";
 import { error, warning, type Diagnostic, type DiagnosticSeverity } from "./core/diagnostics";
 import { STATIONEERS_GAME_LIMITS, type TargetLimits } from "./core/target";
+import type { IcxEnvironment } from "./environment";
 import { parse } from "./syntax/parser";
 
 export interface CompileOptions {
 	limits?: Partial<TargetLimits>;
 	validate?: boolean;
+	environment?: IcxEnvironment;
 }
 
 export interface CompileResult {
@@ -19,13 +21,13 @@ export interface CompileResult {
 
 let localization: Promise<unknown> | undefined;
 
-export function analyze(source: string): AnalysisResult {
+export function analyze(source: string, options: Pick<CompileOptions, "environment"> = {}): AnalysisResult {
 	const { ast, diagnostics } = parse(source);
-	return analyzeAst(ast, diagnostics);
+	return analyzeAst(ast, diagnostics, options.environment);
 }
 
 export async function compile(source: string, options: CompileOptions = {}): Promise<CompileResult> {
-	const analysis = analyze(source);
+	const analysis = analyze(source, options);
 	const diagnostics = [...analysis.diagnostics];
 	const limits = { ...STATIONEERS_GAME_LIMITS, ...options.limits };
 	if (diagnostics.some((diagnostic) => diagnostic.severity === "error")) {
