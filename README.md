@@ -26,7 +26,7 @@ bun run compile -- program.icx --out-dir ic10-out
 bun dist/cli.js compile program.icx --out-dir ic10-out
 ```
 
-A `<name>.ic10` file is generated for each housing. A single-file program without explicit `housing` blocks uses its source basename: `simplified_filtration.icx` produces `simplified_filtration.ic10`. `manifest.json` contains the list of outputs and a mapping from IC10 lines back to IcX positions. The `--housing Main` option selects a single output, while `--no-validate` disables the final IC10 sandbox check.
+A `<name>.ic10` file is generated for each housing. A single-file program without explicit `housing` blocks uses its source basename: `simplified_filtration.icx` produces `simplified_filtration.ic10`. `manifest.json` contains the list of outputs and a mapping from IC10 lines back to IcX positions. The `--housing Main` option selects a single output, `--no-validate` disables the final IC10 sandbox check, and `--lang en` or `--lang ru` selects the diagnostic language.
 
 ## First example
 
@@ -414,11 +414,14 @@ Features:
 
 - IcX and final IC10 diagnostics;
 - semantic tokens;
-- context-aware completion;
+- context-aware completion shared with raw IC10, including argument-type hints;
 - hover with register/memory allocation and generated IC10;
+- English and Russian diagnostics, completion details, and hover text (`initializationOptions.locale`);
 - definition, references, rename, and document symbols;
 - IcX formatting that preserves raw lines;
 - the custom `icx/compile` request, which returns all output programs and source maps.
+
+The VS Code extension reuses the IC10 snippet file and raw-language providers for IcX. Pressing F5 on `.icx` compiles the current buffer, launches the IC10 debugger, and maps breakpoints and stack frames back to IcX. A `.ic.json` environment is required; multi-housing launches accept a `housing` property.
 
 Example Neovim configuration:
 
@@ -494,11 +497,11 @@ This option is disabled by default. The standard VS Code `editor.formatOnSave` s
 ```ts
 import { compile } from "./src/index";
 
-const result = await compile("var a = d0.Pressure * 10 + 2");
+const result = await compile("var a = d0.Pressure * 10 + 2", { locale: "en" });
 for (const output of result.outputs) {
   console.log(output.fileName, output.code);
 }
 console.log(result.diagnostics);
 ```
 
-`compile` returns `analysis`, `outputs`, and `diagnostics`. For tests or other target profiles, you can override `limits` (`variableRegisters`, `stackSize`, `maxLines`, `maxLineLength`, `maxBytes`).
+`compile` returns `analysis`, `outputs`, and `diagnostics`. The optional `locale` is `"en"` by default and also accepts `"ru"`; diagnostic codes and source spans are stable across languages. For tests or other target profiles, you can override `limits` (`variableRegisters`, `stackSize`, `maxLines`, `maxLineLength`, `maxBytes`).

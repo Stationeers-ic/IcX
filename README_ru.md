@@ -26,7 +26,7 @@ bun run compile -- program.icx --out-dir ic10-out
 bun dist/cli.js compile program.icx --out-dir ic10-out
 ```
 
-Для каждого housing создаётся `<имя>.ic10`. `manifest.json` содержит список выходов и отображение строк IC10 обратно в позиции IcX. Опция `--housing Main` выбирает один выход, `--no-validate` отключает финальную sandbox-проверку IC10.
+Для каждого housing создаётся `<имя>.ic10`. `manifest.json` содержит список выходов и отображение строк IC10 обратно в позиции IcX. Опция `--housing Main` выбирает один выход, `--no-validate` отключает финальную sandbox-проверку IC10, а `--lang en` или `--lang ru` выбирает язык диагностики.
 
 ## Первый пример
 
@@ -264,11 +264,14 @@ bun dist/lsp/server.js --stdio
 
 - диагностика IcX и финального IC10;
 - semantic tokens;
-- контекстное автодополнение;
+- контекстное автодополнение, общее с raw IC10, включая подсказки типов аргументов;
 - hover с регистром/памятью и сгенерированным IC10;
+- английская и русская диагностика, completion и hover (`initializationOptions.locale`);
 - definition, references, rename и document symbols;
 - форматирование IcX с сохранением raw-строк;
 - custom request `icx/compile`, возвращающий все выходные программы и source maps.
+
+Расширение VS Code использует один файл IC10-сниппетов и общие raw-language providers для IcX. F5 на `.icx` компилирует текущий буфер, запускает IC10-отладчик и отображает breakpoints и stack frames в исходном IcX. Требуется окружение `.ic.json`; для multi-housing в launch-конфигурации можно указать `housing`.
 
 Пример настройки Neovim:
 
@@ -344,11 +347,11 @@ d0.Activate = 1     # присваивание свойству
 ```ts
 import { compile } from "./src/index";
 
-const result = await compile("var a = d0.Pressure * 10 + 2");
+const result = await compile("var a = d0.Pressure * 10 + 2", { locale: "ru" });
 for (const output of result.outputs) {
   console.log(output.fileName, output.code);
 }
 console.log(result.diagnostics);
 ```
 
-`compile` возвращает `analysis`, `outputs` и `diagnostics`. Для тестов или других целевых профилей можно переопределить `limits` (`variableRegisters`, `stackSize`, `maxLines`, `maxLineLength`, `maxBytes`).
+`compile` возвращает `analysis`, `outputs` и `diagnostics`. Опция `locale` принимает `"en"` и `"ru"`; по умолчанию используется английский. Коды диагностик и исходные позиции не зависят от языка. Для тестов или других целевых профилей можно переопределить `limits` (`variableRegisters`, `stackSize`, `maxLines`, `maxLineLength`, `maxBytes`).
