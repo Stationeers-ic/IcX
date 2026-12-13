@@ -22,7 +22,10 @@ async function main(): Promise<void> {
 	}
 	const input = path.resolve(args.input);
 	const source = await readFile(input, "utf8");
-	const result = await compile(source, { validate: args.validate });
+	const result = await compile(source, {
+		validate: args.validate,
+		sourceName: path.basename(input, path.extname(input)),
+	});
 	for (const diagnostic of result.diagnostics) printDiagnostic(input, source, diagnostic);
 	if (result.diagnostics.some((diagnostic) => diagnostic.severity === "error")) {
 		process.exitCode = 1;

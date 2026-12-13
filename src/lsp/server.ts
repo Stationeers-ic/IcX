@@ -7,6 +7,7 @@ import {
 	type InitializeParams,
 	type InitializeResult,
 } from "vscode-languageserver/node";
+import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import { compile, type CompileResult } from "../compiler";
@@ -31,8 +32,10 @@ const cache = new Map<string, { version: number; result: Promise<CompileResult> 
 function getResult(document: TextDocument): Promise<CompileResult> {
 	const cached = cache.get(document.uri);
 	if (cached?.version === document.version) return cached.result;
-	const environment = document.uri.startsWith("file:") ? loadIcxEnvironmentForFile(fileURLToPath(document.uri)) : undefined;
-	const result = compile(document.getText(), { environment });
+	const sourcePath = document.uri.startsWith("file:") ? fileURLToPath(document.uri) : undefined;
+	const environment = sourcePath ? loadIcxEnvironmentForFile(sourcePath) : undefined;
+	const sourceName = sourcePath ? path.basename(sourcePath, path.extname(sourcePath)) : undefined;
+	const result = compile(document.getText(), { environment, sourceName });
 	cache.set(document.uri, { version: document.version, result });
 	return result;
 }
@@ -103,7 +106,7 @@ connection.onDocumentSymbol(async (params) => {
 
 connection.onDocumentFormatting(async (params) => {
 	const document = documents.get(params.textDocument.uri);
-	return document ? formatting(document, await getResult(document)) : [];
+	return document ? formatting(document, await getResult(document), params.options) : [];
 });
 
 connection.languages.semanticTokens.on(async (params) => {

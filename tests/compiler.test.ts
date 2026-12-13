@@ -15,6 +15,12 @@ endif`;
 		expect(result.outputs[0]?.code).toBe("move r0 0\nalias furnace d0\nmove r0 1");
 	});
 
+	test("одиночный файл использует имя исходника для выходного IC10", async () => {
+		const result = await compile("var a = 1", { sourceName: "simplified_filtration.icx" });
+		expect(result.outputs[0]?.name).toBe("simplified_filtration");
+		expect(result.outputs[0]?.fileName).toBe("simplified_filtration.ic10");
+	});
+
 	test("формулы и команды устройств", async () => {
 		const result = await compile("var value = d0.Pressure * 10 + 2\nd0.Activate()\nd0.On = value");
 		expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);

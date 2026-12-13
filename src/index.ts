@@ -26,4 +26,5 @@ export type {
 export type { RegisterLocation, MemoryLocation, VariableLocation } from "./backend/locations";
 export { findReferenceAt, visibleVariablesAt } from "./analysis/analyzer";
 export { parse } from "./syntax/parser";
+export { formatIcx, type IcxFormatOptions } from "./formatting/formatter";
 export * from "./syntax/ast";

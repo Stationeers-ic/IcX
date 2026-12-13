@@ -11,6 +11,7 @@ export interface CompileOptions {
 	limits?: Partial<TargetLimits>;
 	validate?: boolean;
 	environment?: IcxEnvironment;
+	sourceName?: string;
 }
 
 export interface CompileResult {
@@ -21,9 +22,9 @@ export interface CompileResult {
 
 let localization: Promise<unknown> | undefined;
 
-export function analyze(source: string, options: Pick<CompileOptions, "environment"> = {}): AnalysisResult {
+export function analyze(source: string, options: Pick<CompileOptions, "environment" | "sourceName"> = {}): AnalysisResult {
 	const { ast, diagnostics } = parse(source);
-	return analyzeAst(ast, diagnostics, options.environment);
+	return analyzeAst(ast, diagnostics, options.environment, sourceHousingName(options.sourceName));
 }
 
 export async function compile(source: string, options: CompileOptions = {}): Promise<CompileResult> {
@@ -68,6 +69,13 @@ export async function compile(source: string, options: CompileOptions = {}): Pro
 		}
 	}
 	return { analysis, outputs: generated.outputs, diagnostics };
+}
+
+function sourceHousingName(sourceName?: string): string {
+	if (!sourceName) return "Main";
+	const fileName = sourceName.replaceAll("\\", "/").split("/").pop() ?? "Main";
+	const extension = fileName.lastIndexOf(".");
+	return (extension > 0 ? fileName.slice(0, extension) : fileName) || "Main";
 }
 
 function checkLimits(output: GeneratedOutput, limits: TargetLimits, diagnostics: Diagnostic[]): void {

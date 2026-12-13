@@ -548,7 +548,7 @@ class Generator {
 	}
 
 	private label(prefix: string): string {
-		return `__icx_${this.housing.name}_${prefix}_${this.labelId++}`;
+		return `__icx_${this.housing.name.replace(/[^A-Za-z0-9_]/g, "_")}_${prefix}_${this.labelId++}`;
 	}
 
 	private key(sourceSpan: SourceSpan): string {

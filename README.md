@@ -1,15 +1,15 @@
 # IcX
 
-IcX — высокоуровневый язык для Stationeers IC10. Он добавляет именованные переменные, формулы, свойства и команды устройств, структурные условия и циклы, но позволяет свободно смешивать их с обычным IC10.
+IcX is a high-level language for Stationeers IC10. It adds named variables, expressions, device properties and commands, structured conditionals and loops, while allowing you to freely mix them with plain IC10.
 
-Пакет содержит:
+The package includes:
 
-- компилятор IcX → IC10 с source maps;
-- CLI `icx`;
-- редакторо-независимый языковой сервер `icx-lsp --stdio`;
-- игровые метаданные, валидацию и execution-тесты на базе `@stationeers-ic/ic10`.
+- an IcX → IC10 compiler with source maps;
+- the `icx` CLI;
+- an editor-independent language server, `icx-lsp --stdio`;
+- game metadata, validation, and execution tests based on `@stationeers-ic/ic10`.
 
-## Установка и команды
+## Installation and commands
 
 ```bash
 bun install
@@ -18,17 +18,17 @@ bun test
 bun run build
 ```
 
-Компиляция одного файла:
+Compile a single file:
 
 ```bash
 bun run compile -- program.icx --out-dir ic10-out
-# или после build:
+# or after building:
 bun dist/cli.js compile program.icx --out-dir ic10-out
 ```
 
-Для каждого housing создаётся `<имя>.ic10`. `manifest.json` содержит список выходов и отображение строк IC10 обратно в позиции IcX. Опция `--housing Main` выбирает один выход, `--no-validate` отключает финальную sandbox-проверку IC10.
+A `<name>.ic10` file is generated for each housing. A single-file program without explicit `housing` blocks uses its source basename: `simplified_filtration.icx` produces `simplified_filtration.ic10`. `manifest.json` contains the list of outputs and a mapping from IC10 lines back to IcX positions. The `--housing Main` option selects a single output, while `--no-validate` disables the final IC10 sandbox check.
 
-## Первый пример
+## First example
 
 ```icx
 var a = 0
@@ -39,7 +39,7 @@ if true
 endif
 ```
 
-Результат:
+Result:
 
 ```ic10
 move r0 0
@@ -47,9 +47,9 @@ alias furnace d0
 move r0 1
 ```
 
-`if true` разрешается при компиляции. Вложенный `var a` скрывает внешнюю переменную до конца своего блока.
+`if true` is resolved at compile time. The nested `var a` shadows the outer variable until the end of its block.
 
-## Переменные и выражения
+## Variables and expressions
 
 ```icx
 var pressure = d0.Pressure
@@ -61,21 +61,21 @@ result--
 d0.Setting(result)
 ```
 
-Объявление `var name in rN` закрепляет переменную за регистром `r0–r13`. Без `in` компилятор выбирает размещение самостоятельно. Поддерживаются:
+The `var name in rN` declaration pins a variable to register `r0–r13`. Without `in`, the compiler chooses the allocation itself. Supported features include:
 
-- числа, включая `$FF`, `%1010`, `pi`, `nan`, `Color.Red` и другие константы IC10;
-- `true`/`false` с числовым представлением `1`/`0`;
-- `+`, `-`, `*`, `/`, `%` (`mod` IC10);
+- numbers, including `$FF`, `%1010`, `pi`, `nan`, `Color.Red`, and other IC10 constants;
+- `true`/`false` with numeric representations `1`/`0`;
+- `+`, `-`, `*`, `/`, `%` (IC10 `mod`);
 - `==`, `!=`, `<`, `<=`, `>`, `>=`;
-- `!`, `&&`, `||` с коротким вычислением;
+- `!`, `&&`, `||` with short-circuit evaluation;
 - `&`, `|`, `^`, `~`, `<<`, `>>`;
 - `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `++`, `--`;
-- скобки и функции IC10: `sqrt`, `pow`, `min`, `max`, `clamp`, `sin`, `cos`, `round` и другие;
-- compile-time `HASH("text")` и `STR("text")`.
+- parentheses and IC10 functions: `sqrt`, `pow`, `min`, `max`, `clamp`, `sin`, `cos`, `round`, and others;
+- compile-time `HASH("text")` and `STR("text")`.
 
-Во время выполнения все значения являются числами IC10. Арифметика выполняется сгенерированными игровыми инструкциями.
+At runtime, all values are IC10 numbers. Arithmetic is performed by generated game instructions.
 
-## Устройства
+## Devices
 
 ```icx
 alias furnace d0
@@ -88,18 +88,18 @@ furnace.On = true
 d0.Setting(pressure)
 ```
 
-`device.Property` читает `LogicType` через `l`. Присваивание свойству создаёт `s`. Команда без аргумента записывает `1`, команда с одним аргументом записывает его значение:
+`device.Property` reads a `LogicType` through `l`. Assigning to a property generates `s`. A command without an argument writes `1`; a command with one argument writes its value:
 
 ```ic10
 s furnace Activate 1
 s d0 Setting r0
 ```
 
-LSP предлагает имена `LogicType` после точки. Alias из обычной строки IC10 доступен и высокоуровневому коду.
+The LSP suggests `LogicType` names after a dot. An alias from an ordinary IC10 line is also available to high-level code.
 
-## Условия и циклы
+## Conditionals and loops
 
-Допустимы фигурные скобки:
+Curly braces are supported:
 
 ```icx
 if value >= 100 {
@@ -125,7 +125,7 @@ for var i = 0; i < 10; i++ {
 }
 ```
 
-И терминаторы:
+Terminators are also supported:
 
 ```icx
 if value > 0
@@ -143,11 +143,11 @@ for var i = 0; i < 10; i++
 endfor
 ```
 
-Отдельный `{ ... }` создаёт лексическую область видимости. `yield`, `sleep` и другие специальные операции можно вставлять как raw IC10.
+A standalone `{ ... }` creates a lexical scope. `yield`, `sleep`, and other special operations can be inserted as raw IC10.
 
-## Вставки IC10
+## IC10 inline code
 
-Строка, начинающаяся с официальной мнемоники IC10, сохраняется как IC10. Метки `name:` и комментарии `#` также поддерживаются.
+A line beginning with an official IC10 mnemonic is preserved as IC10. `name:` labels and `#` comments are also supported.
 
 ```icx
 var a in r0 = 1
@@ -155,24 +155,24 @@ add a a 2
 move r1 a
 ```
 
-Компилятор заменит `a` на `r0` в raw-операндах. Дополнительный `alias a r0` не требуется. Если переменная разлита в память, raw-обращение к ней вызывает диагностику `ICX302`; для такого обращения нужно закрепить её через `in rN`.
+The compiler replaces `a` with `r0` in raw operands. An additional `alias a r0` is unnecessary. If a variable has been spilled to memory, accessing it from raw code produces diagnostic `ICX302`; pin it with `in rN` for this kind of access.
 
-Raw IC10 работает с физическими регистрами и стеком. Прямая запись `move r0 5` действительно меняет значение переменной, размещённой в `r0`. Для ручного управления используйте hover переменной: он показывает регистр или адрес памяти.
+Raw IC10 operates on physical registers and the stack. A direct `move r0 5` really does change the value of a variable allocated to `r0`. For manual control, use the variable hover: it shows the register or memory address.
 
-Символические абсолютные метки разрешаются после финальной компоновки. Числовые `j 10` и относительные `jr`/`br*` зависят от физических строк; LSP предупреждает об этом. Относительные переходы следует держать внутри непрерывного raw-блока.
+Symbolic absolute labels are resolved after final layout. Numeric `j 10` and relative `jr`/`br*` depend on physical lines; the LSP warns about this. Relative jumps should be kept within a contiguous raw block.
 
-## Регистры и память
+## Registers and memory
 
-- `r0–r13` — именованные переменные;
-- `r14–r15` — временные значения выражений;
-- `sp` и `ra` зарезервированы IC10;
-- при нехватке регистров переменные получают статические ячейки памяти;
-- локальное чтение/запись использует `get db` и `poke`;
-- компилятор инициализирует `sp`, если сгенерированному коду нужна стековая область.
+- `r0–r13` — named variables;
+- `r14–r15` — temporary expression values;
+- `sp` and `ra` are reserved by IC10;
+- when registers run out, variables receive static memory cells;
+- local reads/writes use `get db` and `poke`;
+- the compiler initializes `sp` if the generated code needs a stack area.
 
-Каждый выход проверяется по игровым ограничениям: 512 ячеек, 128 строк, 90 символов на строку и 4096 байт.
+Each output is checked against game limits: 512 cells, 128 lines, 90 characters per line, and 4096 bytes.
 
-## Несколько housing и удалённая память
+## Multiple housings and remote memory
 
 ```icx
 housing Main {
@@ -184,35 +184,35 @@ housing Main {
 }
 
 housing Storage {
-  # IcX или IC10 второго чипа.
+  # IcX or IC10 for the second chip.
 }
 ```
 
-Результат — `Main.ic10` и `Storage.ic10`. `remote Storage via d5` означает, что второй housing доступен с `Main` на входе `d5`. Когда регистров и локальной памяти не хватает, компилятор размещает spill-переменные в свободных ячейках `Storage` и генерирует `get/put d5`.
+The result is `Main.ic10` and `Storage.ic10`. `remote Storage via d5` means that the second housing is accessible from `Main` through port `d5`. When registers and local memory run out, the compiler places spilled variables in free `Storage` cells and generates `get/put d5`.
 
-Собственные статические ячейки каждого housing резервируются до удалённых. Циклические связи, неизвестные имена и переполнение памяти выдают диагностики. Разбиение кода между чипами задаётся границами явных `housing`-блоков.
+Each housing's own static cells are reserved before remote cells. Cyclic relationships, unknown names, and memory overflow produce diagnostics. Code is split between chips at the boundaries of explicit `housing` blocks.
 
-## Языковой сервер
+## Language server
 
-Запуск:
+Run it with:
 
 ```bash
 bun run lsp
-# или
+# or
 bun dist/lsp/server.js --stdio
 ```
 
-Возможности:
+Features:
 
-- диагностика IcX и финального IC10;
+- IcX and final IC10 diagnostics;
 - semantic tokens;
-- контекстное автодополнение;
-- hover с регистром/памятью и сгенерированным IC10;
-- definition, references, rename и document symbols;
-- форматирование IcX с сохранением raw-строк;
-- custom request `icx/compile`, возвращающий все выходные программы и source maps.
+- context-aware completion;
+- hover with register/memory allocation and generated IC10;
+- definition, references, rename, and document symbols;
+- IcX formatting that preserves raw lines;
+- the custom `icx/compile` request, which returns all output programs and source maps.
 
-Пример настройки Neovim:
+Example Neovim configuration:
 
 ```lua
 vim.filetype.add({ extension = { icx = "icx" } })
@@ -223,42 +223,63 @@ vim.lsp.start({
 })
 ```
 
-## Окружение IC10 и права свойств
+## IC10 environment and property access
 
-При открытии `main.icx` языковой сервер ищет `main.ic.json`, затем проверяет окружения в родительских каталогах по имени chip-файла. Из `pins` housing определяется prefab на каждом `dN` и `db`. Для multi-housing имена `Main.ic10`, `Storage.ic10` сопоставляются с блоками `housing Main` и `housing Storage`.
+When `main.icx` is opened, the language server looks for `main.ic.json`, then checks environments in parent directories by chip filename. The housing `pins` determine the prefab at each `dN` and `db`. For multi-housing projects, the names `Main.ic10` and `Storage.ic10` are matched to the `housing Main` and `housing Storage` blocks.
 
-Если окружение найдено:
+If an environment is found:
 
-- диагностика проверяет наличие свойства у конкретного prefab;
-- чтение write-only и запись read-only вызывают ошибки;
-- alias устройства разрешается в тот же prefab;
-- completion показывает только поддерживаемые свойства с правами `Read`/`Write`;
-- hover показывает prefab, права и допустимые формы чтения/записи;
-- semantic tokens отмечают `readonly`, `writeonly` и ошибочные свойства.
+- diagnostics check whether a specific prefab has a property;
+- reading a write-only property or writing a read-only property produces errors;
+- a device alias resolves to the same prefab;
+- completion shows only supported properties with `Read`/`Write` access;
+- hover shows the prefab, access permissions, and valid read/write forms;
+- semantic tokens mark `readonly`, `writeonly`, and invalid properties.
 
-Изменение `.ic.json` сбрасывает кеш анализа открытых IcX-файлов.
+Changing `.ic.json` invalidates the analysis cache for open IcX files.
 
-Команда записи без аргумента эквивалентна записи `1`:
+A write command without an argument is equivalent to writing `1`:
 
 ```icx
 d0.Activate()       # s d0 Activate 1
-d0.Activate(true)   # записывает 1 через временный регистр
-d0.Activate = 1     # присваивание свойству
+d0.Activate(true)   # writes 1 through a temporary register
+d0.Activate = 1     # property assignment
 ```
 
-Все три формы корректны, если `Activate` доступен для записи у устройства из окружения. Для включения предпочтителен короткий `d0.Activate()`, для явного состояния — `d0.Activate = 1` или `d0.Activate = 0`. Чтение выполняется без скобок: `var state = d0.Activate`.
+All three forms are valid if `Activate` is writable on the device from the environment. The short `d0.Activate()` form is preferred for activation; use `d0.Activate = 1` or `d0.Activate = 0` for an explicit state. Reading uses no parentheses: `var state = d0.Activate`.
 
-## Статический и семантический анализ
+## Static and semantic analysis
 
-Анализатор работает во время редактирования и перед генерацией IC10:
+The analyzer runs during editing and before IC10 generation:
 
-- разрешает лексические области, alias/define и ссылки в raw IC10;
-- проверяет неизвестные имена, повторные объявления, присваивания и арность функций;
-- отслеживает типовые ошибки устройств и строковых литералов;
-- предупреждает о нулевом делителе, недостижимом коде и бесконечных циклах без `yield`, `sleep` или `break`;
-- сообщает о неиспользуемых и скрывающих переменных;
-- проверяет pinned-регистры, stack/remote memory и игровые лимиты;
-- строит semantic tokens, document symbols, references и безопасное rename по общей таблице символов.
+- resolves lexical scopes, aliases/defines, and references in raw IC10;
+- checks unknown names, duplicate declarations, assignments, and function arity;
+- detects common device and string-literal errors;
+- warns about zero divisors, unreachable code, and infinite loops without `yield`, `sleep`, or `break`;
+- reports unused and shadowing variables;
+- checks pinned registers, stack/remote memory, and game limits;
+- builds semantic tokens, document symbols, references, and safe rename from a shared symbol table.
+
+## Formatting
+
+**Format Document** (`Shift+Alt+F`) formats IcX through the language server:
+
+- indents nested `{}`, `if/endif`, `while/endwhile`, and `for/endfor`;
+- handles `else`, `else if`, and `housing`;
+- adds spaces around binary operators and after commas/semicolons;
+- preserves unary operators, calls, strings, and member access;
+- does not rewrite raw IC10;
+- respects `tabSize`, `insertSpaces`, and line endings.
+
+Format-on-save is also available:
+
+```json
+{
+  "icx.formatOnSave": true
+}
+```
+
+This option is disabled by default. The standard VS Code `editor.formatOnSave` setting is also supported through the LSP.
 
 ## API
 
@@ -272,4 +293,4 @@ for (const output of result.outputs) {
 console.log(result.diagnostics);
 ```
 
-`compile` возвращает `analysis`, `outputs` и `diagnostics`. Для тестов или других целевых профилей можно переопределить `limits` (`variableRegisters`, `stackSize`, `maxLines`, `maxLineLength`, `maxBytes`).
+`compile` returns `analysis`, `outputs`, and `diagnostics`. For tests or other target profiles, you can override `limits` (`variableRegisters`, `stackSize`, `maxLines`, `maxLineLength`, `maxBytes`).

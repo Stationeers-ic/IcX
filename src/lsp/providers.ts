@@ -28,6 +28,7 @@ import { CONSTANT_NAMES, INSTRUCTION_SET, isDeviceName, LOGIC_NAMES } from "../i
 import { INSTRUCTIONS } from "@stationeers-ic/ic10";
 import { getDeviceDefinition, type IcxDeviceBinding, type IcxDeviceProperty } from "../environment";
 import type { MemberExpression } from "../syntax/ast";
+import { formatIcx, type IcxFormatOptions } from "../formatting/formatter";
 
 const keywords = ["var", "in", "if", "else", "endif", "while", "endwhile", "for", "endfor", "break", "continue", "housing", "remote", "via", "true", "false"];
 const tokenTypes = ["keyword", "variable", "function", "property", "number", "comment", "string", "operator", "type"];
@@ -229,23 +230,11 @@ export function semanticTokens(document: TextDocument, result: CompileResult): {
 	return builder.build();
 }
 
-export function formatting(document: TextDocument, result: CompileResult): TextEdit[] {
-	const rawLines = new Set<number>();
-	for (const housing of result.analysis.housings) collectRawLines(housing.body, document, rawLines);
-	const lines = document.getText().split(/\r\n|\n|\r/);
-	let indent = 0;
-	const formatted = lines.map((line, index) => {
-		if (rawLines.has(index) || !line.trim()) return line;
-		const code = line.trim();
-		if (/^(?:}|else\b|endif\b|endwhile\b|endfor\b)/.test(code)) indent = Math.max(0, indent - 1);
-		const output = `${"  ".repeat(indent)}${code}`;
-		if ((/(?:\{|^|\s)(?:if|while|for)\b.*\{$/.test(code) || /^(?:housing\b.*\{|if\b(?!.*\bendif\b).*|while\b.*|for\b.*|else\b.*|\{)$/.test(code)) && !/^(?:endif|endwhile|endfor)/.test(code)) {
-			indent++;
-		}
-		if (/^}.*\belse\b.*\{$/.test(code)) indent++;
-		return output;
-	});
-	return [TextEdit.replace(Range.create(document.positionAt(0), document.positionAt(document.getText().length)), formatted.join("\n"))];
+export function formatting(document: TextDocument, _result: CompileResult, options: IcxFormatOptions = {}): TextEdit[] {
+	const source = document.getText();
+	const formatted = formatIcx(source, options);
+	if (formatted === source) return [];
+	return [TextEdit.replace(Range.create(document.positionAt(0), document.positionAt(source.length)), formatted)];
 }
 
 function propertyTokenModifiers(result: CompileResult, offset: number): number {
@@ -344,15 +333,4 @@ function symbol(name: string, kind: SymbolKind, document: TextDocument, full: { 
 		range: Range.create(document.positionAt(full.start), document.positionAt(full.end)),
 		selectionRange: Range.create(document.positionAt(selection.start), document.positionAt(selection.end)),
 	};
-}
-
-function collectRawLines(statements: AnalysisResult["ast"]["body"], document: TextDocument, output: Set<number>): void {
-	for (const statement of statements) {
-		if (statement.kind === "RawStatement") output.add(document.positionAt(statement.span.start).line);
-		if ("body" in statement && Array.isArray(statement.body)) collectRawLines(statement.body, document, output);
-		if (statement.kind === "IfStatement") {
-			collectRawLines(statement.consequent, document, output);
-			collectRawLines(statement.alternate, document, output);
-		}
-	}
 }

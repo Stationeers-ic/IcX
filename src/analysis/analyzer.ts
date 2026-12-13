@@ -96,8 +96,13 @@ interface WalkContext {
 	loopDepth: number;
 }
 
-export function analyzeAst(ast: Program, parserDiagnostics: Diagnostic[], environment?: IcxEnvironment): AnalysisResult {
-	const analyzer = new Analyzer(ast, parserDiagnostics, environment);
+export function analyzeAst(
+	ast: Program,
+	parserDiagnostics: Diagnostic[],
+	environment?: IcxEnvironment,
+	defaultHousingName = "Main",
+): AnalysisResult {
+	const analyzer = new Analyzer(ast, parserDiagnostics, environment, defaultHousingName);
 	return analyzer.run();
 }
 
@@ -110,7 +115,12 @@ class Analyzer {
 	private readonly rawReferences = new Map<RawStatement, SymbolReference[]>();
 	private readonly members: MemberExpression[] = [];
 
-	constructor(private readonly ast: Program, parserDiagnostics: Diagnostic[], private readonly environment?: IcxEnvironment) {
+	constructor(
+		private readonly ast: Program,
+		parserDiagnostics: Diagnostic[],
+		private readonly environment?: IcxEnvironment,
+		private readonly defaultHousingName = "Main",
+	) {
 		this.diagnostics = [...parserDiagnostics];
 	}
 
@@ -127,7 +137,7 @@ class Analyzer {
 			this.createHousing(undefined, this.ast.body, this.ast.span);
 		}
 		for (const housing of this.housings) {
-			housing.environment = selectHousingEnvironment(this.environment, housing.name);
+			housing.environment = selectHousingEnvironment(this.environment, housing.name, !housing.statement);
 			this.bodyScopes.set(housing.body, housing.scope);
 			this.walkStatements(housing.body, { housing, scope: housing.scope, loopDepth: 0 });
 		}
@@ -146,7 +156,7 @@ class Analyzer {
 	}
 
 	private createHousing(statement?: HousingStatement, body: Statement[] = statement?.body ?? [], sourceSpan: SourceSpan = statement?.span ?? this.ast.span): void {
-		const name = statement?.name.name ?? "Main";
+		const name = statement?.name.name ?? this.defaultHousingName;
 		if (this.housings.some((housing) => housing.name === name)) {
 			this.diagnostics.push(error("ICX202", `Housing ${name} объявлен повторно`, statement?.name.span ?? sourceSpan, name));
 			return;

@@ -97,5 +97,14 @@ describe("LSP stdio", () => {
 		expect(completion.some((item) => (item as { label: string }).label === "a")).toBeTrue();
 		const compiled = await client.request("icx/compile", { textDocument: { uri } }) as { outputs: { code: string }[] };
 		expect(compiled.outputs[0]?.code).toContain("add r0 r0 r14");
+		client.notify("textDocument/didChange", {
+			textDocument: { uri, version: 2 },
+			contentChanges: [{ text: "if true {\nvar a=1\na+=2\n}" }],
+		});
+		const formatted = await client.request("textDocument/formatting", {
+			textDocument: { uri },
+			options: { tabSize: 2, insertSpaces: true },
+		}) as { newText: string }[];
+		expect(formatted[0]?.newText).toBe("if true {\n  var a = 1\n  a += 2\n}");
 	});
 });

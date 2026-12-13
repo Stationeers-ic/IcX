@@ -49,10 +49,11 @@ export function getDeviceDefinition(prefabName: string): IcxDeviceDefinition | u
 export function selectHousingEnvironment(
 	environment: IcxEnvironment | undefined,
 	housingName: string,
+	useDefault = housingName === "Main",
 ): IcxHousingEnvironment | undefined {
 	if (!environment) return undefined;
 	return environment.housings[housingName] ??
-		(housingName === "Main" && environment.defaultHousing ? environment.housings[environment.defaultHousing] : undefined);
+		(useDefault && environment.defaultHousing ? environment.housings[environment.defaultHousing] : undefined);
 }
 
 export function environmentFromData(data: unknown, filePath?: string): IcxEnvironment {
