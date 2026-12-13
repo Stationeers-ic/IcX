@@ -18,8 +18,8 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "icx": "./dist/cli.js",
-    "icx-lsp": "./dist/lsp/server.js"
+    "icx": "dist/cli.js",
+    "icx-lsp": "dist/lsp/server.js"
   },
   "files": [
     "dist"
