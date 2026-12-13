@@ -172,25 +172,175 @@ Symbolic absolute labels are resolved after final layout. Numeric `j 10` and rel
 
 Each output is checked against game limits: 512 cells, 128 lines, 90 characters per line, and 4096 bytes.
 
-## Multiple housings and remote memory
+## Multiple housings, shared data and remote memory
+
+Each `housing` block becomes a separate IC10 program. The programs run on separate chips and can exchange numeric values through memory cells.
+
+### What `remote` does
+
+```icx
+remote Storage via d5
+```
+
+This declares that the current housing can access the memory of `Storage` through port `d5`. It enables two related mechanisms:
+
+- **Explicit communication:** a variable declared as `shared var` in `Storage` can be read and written as `Storage.variable` from another housing.
+- **Automatic spill storage:** when registers and local memory run out, the compiler can place ordinary private variables in free `Storage` cells.
+
+A plain `var` is private and cannot be accessed as `Storage.variable`. Use `shared var` for data exchanged between programs.
+
+### Two-way request and response
+
+In this example, `Main` sends a command to `Storage`, and `Storage` sends a response back:
 
 ```icx
 housing Main {
   remote Storage via d5
 
-  var a = 1
-  var b = 2
-  var result = a + b
+  while Storage.ready == 0 {
+    yield
+  }
+
+  Storage.command = 20
+
+  while Storage.response == 0 {
+    yield
+  }
+
+  var received = Storage.response
+  # received = 22
 }
 
 housing Storage {
-  # IcX or IC10 for the second chip.
+  shared var ready = 0
+  shared var command = 0
+  shared var response = 0
+
+  ready = 1
+
+  while command == 0 {
+    yield
+  }
+
+  response = command + 2
 }
 ```
 
-The result is `Main.ic10` and `Storage.ic10`. `remote Storage via d5` means that the second housing is accessible from `Main` through port `d5`. When registers and local memory run out, the compiler places spilled variables in free `Storage` cells and generates `get/put d5`.
+The result is `Main.ic10` and `Storage.ic10`. Connect `Main.d5` to the chip running `Storage.ic10`.
 
-Each housing's own static cells are reserved before remote cells. Cyclic relationships, unknown names, and memory overflow produce diagnostics. Code is split between chips at the boundaries of explicit `housing` blocks.
+The exchange works as follows:
+
+1. `Storage` initializes its shared cells and sets `ready = 1`.
+2. `Main` waits for `ready`, then writes `20` to `Storage.command`.
+3. `Storage` reads the local `command`, calculates `command + 2`, and writes the local `response`.
+4. `Main` reads `Storage.response` into its private `received` variable.
+
+`Storage` accesses its own variables directly as `command` and `response`; it does not need `remote Main`. Only the housing accessing memory through a physical port declares `remote`.
+
+The compiler assigns `ready`, `command`, and `response` to cells `0`, `1`, and `2`. The important generated operations are:
+
+| IcX operation | Generated IC10 |
+| --- | --- |
+| `Main`: `Storage.command = 20` | `move r14 20` + `put d5 1 r14` |
+| `Main`: `var received = Storage.response` | `get r0 d5 2` |
+| `Storage`: read local `command` | `get r14 db 1` |
+| `Storage`: write local `response` | `poke 2 r14` |
+
+Registers can differ after allocation, but the owning housing always uses local memory and the client uses the port from its `remote` declaration.
+
+The `ready` flag matters because both chips start independently. Initializers such as `shared var command = 0` run on the owning chip; without synchronization, an early write from another chip could be overwritten during startup. `yield` lets the other chip run while a program waits.
+
+### More than two communicating housings
+
+Several housings can connect to the same shared storage. Each declares its own physical route and accesses the same named cells:
+
+```icx
+housing Ventilation {
+  remote Bus via d5
+
+  while true {
+    Bus.ventilationPressure = d0.Pressure
+    var target = Bus.targetPressure
+    d0.Setting(target)
+    yield
+  }
+}
+
+housing Filtration {
+  remote Bus via d5
+
+  while true {
+    Bus.filtrationRatio = d0.Ratio
+    yield
+  }
+}
+
+housing Controller {
+  remote Bus via d5
+
+  while true {
+    var pressure = Bus.ventilationPressure
+    var ratio = Bus.filtrationRatio
+    Bus.targetPressure = 101
+    if pressure > 150 || ratio < 50 {
+      Bus.targetPressure = 100
+    }
+    yield
+  }
+}
+
+housing Bus {
+  shared var ventilationPressure = 0
+  shared var filtrationRatio = 0
+  shared var targetPressure = 101
+}
+```
+
+The data routes are `Ventilation → Bus → Controller`, `Filtration → Bus → Controller`, and `Controller → Bus → Ventilation`. The compiler gives all three clients the same cell addresses in `Bus`; no manual address constants are needed.
+
+### Shared-variable rules
+
+- Declare `shared var` at the top level of an explicit `housing` block.
+- Shared variables always occupy local memory in their owning housing and cannot be pinned with `in rN`.
+- A client must declare `remote Owner via dN` before using `Owner.variable`. The port can also be a device alias.
+- Reads, writes, compound assignments, and updates are supported: `Storage.value`, `Storage.value = x`, `Storage.value += x`, and `Storage.value++`.
+- Shared cells are reserved before ordinary local and spilled cells. Their declaration order determines their addresses.
+- `get` and `put` transfer one IC10 number. Programs must provide their own synchronization when several values form one logical message.
+
+### Automatic spill storage
+
+Ordinary variables remain private even when the compiler stores them remotely:
+
+```icx
+housing Main {
+  remote PrimaryStorage via d4
+  remote SecondaryStorage via d5
+
+  var pressureSum = 0
+  var temperatureSum = 0
+}
+
+housing PrimaryStorage {
+}
+
+housing SecondaryStorage {
+}
+```
+
+Registers and local memory are used first. After they are exhausted, private spilled variables use free cells in `PrimaryStorage`, then `SecondaryStorage`, following declaration order. These compiler-managed locations are an implementation detail; use `shared var` instead of relying on them for communication.
+
+### Diagnostics
+
+- `ICX219`: unknown housing in `remote`;
+- `ICX220`: a housing declares itself as remote;
+- `ICX221`: invalid remote port or alias;
+- `ICX222`: cyclic remote-memory dependency;
+- `ICX245`: invalid `shared var` placement or register pin;
+- `ICX246`: unknown shared variable;
+- `ICX247`: shared access without a matching `remote` declaration;
+- `ICX248`: attempt to access a private variable through a housing name;
+- `ICX249`: attempt to call a shared variable as a device command;
+- `ICX301`: local, shared, and remote memory is exhausted.
 
 ## Language server
 
@@ -257,7 +407,7 @@ The analyzer runs during editing and before IC10 generation:
 - detects common device and string-literal errors;
 - warns about zero divisors, unreachable code, and infinite loops without `yield`, `sleep`, or `break`;
 - reports unused and shadowing variables;
-- checks pinned registers, stack/remote memory, and game limits;
+- checks pinned registers, shared/stack/remote memory, and game limits;
 - builds semantic tokens, document symbols, references, and safe rename from a shared symbol table.
 
 ## Formatting

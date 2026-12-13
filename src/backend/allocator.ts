@@ -20,15 +20,28 @@ class Allocator {
 	constructor(private readonly analysis: AnalysisResult, private readonly options: AllocationOptions) {}
 
 	run(): Diagnostic[] {
+		for (const housing of this.analysis.housings) {
+			let address = 0;
+			for (const symbol of housing.variables.filter((candidate) => candidate.shared)) {
+				if (address >= this.options.stackSize) {
+					this.diagnostics.push(error("ICX301", `Недостаточно памяти для общей переменной ${symbol.name}`, symbol.declaration.name.span, housing.name));
+					symbol.location = { kind: "memory", address: 0, provider: housing };
+					continue;
+				}
+				symbol.location = { kind: "memory", address: address++, provider: housing };
+			}
+			housing.localSlots = address;
+			housing.needsStack = address > 0;
+		}
 		for (const housing of this.analysis.housings) this.allocateRegisters(housing);
 		for (const housing of this.analysis.housings) {
 			const unplaced = housing.variables.filter((symbol) => !symbol.location);
-			const localCount = Math.min(unplaced.length, this.options.stackSize);
+			const localCount = Math.min(unplaced.length, Math.max(0, this.options.stackSize - housing.localSlots));
 			for (let i = 0; i < localCount; i++) {
-				unplaced[i]!.location = { kind: "memory", address: i, provider: housing };
+				unplaced[i]!.location = { kind: "memory", address: housing.localSlots + i, provider: housing };
 			}
-			housing.localSlots = localCount;
-			housing.needsStack = localCount > 0;
+			housing.localSlots += localCount;
+			housing.needsStack ||= localCount > 0;
 		}
 		for (const housing of this.analysis.housings) {
 			const unplaced = housing.variables.filter((symbol) => !symbol.location);

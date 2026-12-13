@@ -17,6 +17,7 @@ export interface BlockStatement extends Node {
 export interface VariableDeclaration extends Node {
 	kind: "VariableDeclaration";
 	name: Identifier;
+	shared?: boolean;
 	pin?: string;
 	initializer?: Expression;
 }

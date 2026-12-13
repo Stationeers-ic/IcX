@@ -19,6 +19,7 @@ export interface VariableSymbol {
 	declaration: VariableDeclaration;
 	scope: Scope;
 	housing: HousingUnit;
+	shared?: boolean;
 	pin?: string;
 	references: SymbolReference[];
 	location?: VariableLocation;
@@ -96,6 +97,14 @@ interface WalkContext {
 	loopDepth: number;
 }
 
+type ExpressionUsage = "read" | "statement" | "write" | "call";
+
+interface PendingSharedMember {
+	expression: MemberExpression;
+	context: WalkContext;
+	usage: ExpressionUsage;
+}
+
 export function analyzeAst(
 	ast: Program,
 	parserDiagnostics: Diagnostic[],
@@ -114,6 +123,7 @@ class Analyzer {
 	private readonly bodyScopes = new Map<Statement[], Scope>();
 	private readonly rawReferences = new Map<RawStatement, SymbolReference[]>();
 	private readonly members: MemberExpression[] = [];
+	private readonly sharedMembers: PendingSharedMember[] = [];
 
 	constructor(
 		private readonly ast: Program,
@@ -142,6 +152,7 @@ class Analyzer {
 			this.walkStatements(housing.body, { housing, scope: housing.scope, loopDepth: 0 });
 		}
 		this.resolveRemotes();
+		this.resolveSharedMembers();
 		this.runStaticChecks();
 		return {
 			ast: this.ast,
@@ -189,6 +200,12 @@ class Analyzer {
 			}
 			switch (statement.kind) {
 				case "VariableDeclaration": {
+					if (statement.shared && (!context.housing.statement || context.scope !== context.housing.scope)) {
+						this.diagnostics.push(error("ICX245", "shared var допустим только на верхнем уровне явного housing", statement.span, context.housing.name));
+					}
+					if (statement.shared && statement.pin) {
+						this.diagnostics.push(error("ICX245", "shared var размещается в памяти и не может закрепляться за регистром", statement.span, context.housing.name));
+					}
 					const existing = context.scope.symbols.get(statement.name.name);
 					if (existing) {
 						this.diagnostics.push(error("ICX203", `Переменная ${statement.name.name} уже объявлена в этой области`, statement.name.span, context.housing.name));
@@ -205,6 +222,7 @@ class Analyzer {
 						declaration: statement,
 						scope: context.scope,
 						housing: context.housing,
+						shared: statement.shared,
 						pin: statement.pin,
 						references: [],
 					};
@@ -278,7 +296,7 @@ class Analyzer {
 		}
 	}
 
-	private walkExpression(expression: Expression, context: WalkContext, usage: "read" | "statement" | "write"): void {
+	private walkExpression(expression: Expression, context: WalkContext, usage: ExpressionUsage): void {
 		switch (expression.kind) {
 			case "Identifier": {
 				const symbol = this.resolveVariable(context.scope, expression.name);
@@ -316,9 +334,13 @@ class Analyzer {
 					const object = expression.object;
 					const variable = this.resolveVariable(context.scope, object.name);
 					const alias = context.housing.aliases.get(object.name);
+					const targetHousing = this.housings.find((housing) => housing.name === object.name);
 					if (variable) this.addReference(object.name, object.span, variable);
 					else if (alias) this.addReference(object.name, object.span, alias);
-					else if (!isDeviceName(object.name) && !isRegisterName(object.name)) {
+					else if (targetHousing) {
+						this.sharedMembers.push({ expression, context, usage });
+						return;
+					} else if (!isDeviceName(object.name) && !isRegisterName(object.name)) {
 						this.diagnostics.push(error("ICX207", `Неизвестное устройство ${object.name}`, object.span, context.housing.name));
 					}
 				} else {
@@ -331,7 +353,7 @@ class Analyzer {
 				}
 				if (expression.object.kind === "Identifier") {
 					const binding = deviceBindingForName(context.housing, expression.object.name);
-					if (binding) this.validateDeviceProperty(expression, binding, usage, context.housing);
+					if (binding) this.validateDeviceProperty(expression, binding, usage === "call" ? "write" : usage, context.housing);
 				}
 				return;
 			}
@@ -354,7 +376,7 @@ class Analyzer {
 					return;
 				}
 				if (expression.callee.kind === "MemberExpression") {
-					this.walkExpression(expression.callee, context, "write");
+					this.walkExpression(expression.callee, context, "call");
 					if (expression.arguments.length > 1) {
 						this.diagnostics.push(error("ICX211", "Команда устройства принимает не более одного аргумента", expression.span, context.housing.name));
 					}
@@ -508,6 +530,38 @@ class Analyzer {
 		for (const housing of this.housings) visit(housing);
 	}
 
+	private resolveSharedMembers(): void {
+		for (const { expression, context, usage } of this.sharedMembers) {
+			if (expression.object.kind !== "Identifier") continue;
+			const object = expression.object;
+			const target = this.housings.find((housing) => housing.name === object.name)!;
+			const remote = context.housing.remotes.find((candidate) => candidate.target === target);
+			if (!remote) {
+				this.diagnostics.push(error(
+					"ICX247",
+					`Для доступа к ${target.name}.${expression.property.name} нужен remote ${target.name} via dN`,
+					object.span,
+					context.housing.name,
+				));
+				continue;
+			}
+			const symbol = target.scope.symbols.get(expression.property.name);
+			if (!symbol) {
+				this.diagnostics.push(error("ICX246", `В housing ${target.name} нет общей переменной ${expression.property.name}`, expression.property.span, context.housing.name));
+				continue;
+			}
+			if (!symbol.shared) {
+				this.diagnostics.push(error("ICX248", `Переменная ${target.name}.${symbol.name} не объявлена как shared`, expression.property.span, context.housing.name));
+				continue;
+			}
+			if (usage === "call") {
+				this.diagnostics.push(error("ICX249", "Общая переменная не является командой устройства", expression.span, context.housing.name));
+				continue;
+			}
+			this.addReference(symbol.name, expression.property.span, symbol);
+		}
+	}
+
 	private deviceName(expression: Expression, housing: HousingUnit): string | undefined {
 		if (expression.kind !== "Identifier") return undefined;
 		if (isDeviceName(expression.name)) return expression.name;
@@ -548,7 +602,7 @@ class Analyzer {
 	private runStaticChecks(): void {
 		for (const housing of this.housings) {
 			for (const symbol of housing.variables) {
-				if (symbol.references.length === 0 && !symbol.name.startsWith("_")) {
+				if (!symbol.shared && symbol.references.length === 0 && !symbol.name.startsWith("_")) {
 					this.diagnostics.push(information("ICX230", `Переменная ${symbol.name} объявлена, но не используется`, symbol.declaration.name.span, housing.name));
 				}
 			}

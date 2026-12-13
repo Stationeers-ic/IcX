@@ -30,7 +30,7 @@ import { getDeviceDefinition, type IcxDeviceBinding, type IcxDeviceProperty } fr
 import type { MemberExpression } from "../syntax/ast";
 import { formatIcx, type IcxFormatOptions } from "../formatting/formatter";
 
-const keywords = ["var", "in", "if", "else", "endif", "while", "endwhile", "for", "endfor", "break", "continue", "housing", "remote", "via", "true", "false"];
+const keywords = ["var", "shared", "in", "if", "else", "endif", "while", "endwhile", "for", "endfor", "break", "continue", "housing", "remote", "via", "true", "false"];
 const tokenTypes = ["keyword", "variable", "function", "property", "number", "comment", "string", "operator", "type"];
 const tokenModifiers = ["declaration", "definition", "readonly", "writeonly", "deprecated"];
 
@@ -60,6 +60,17 @@ export function completions(document: TextDocument, position: TextDocumentPositi
 		const definition = binding ? getDeviceDefinition(binding.prefabName) : undefined;
 		if (binding && definition) {
 			return definition.properties.map((property) => propertyCompletion(memberMatch[1]!, binding, property));
+		}
+		const remote = housing?.remotes.find((candidate) => candidate.target.name === memberMatch[1]);
+		if (remote) {
+			return [...remote.target.scope.symbols.values()]
+				.filter((symbol) => symbol.shared)
+				.map((symbol) => ({
+					label: symbol.name,
+					kind: CompletionItemKind.Variable,
+					detail: `${locationText(symbol)} via ${remote.device}`,
+					documentation: { kind: MarkupKind.Markdown, value: `Shared variable in housing \`${remote.target.name}\`` },
+				}));
 		}
 		return LOGIC_NAMES.map((name) => ({
 			label: name,

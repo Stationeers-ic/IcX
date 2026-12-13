@@ -51,4 +51,25 @@ describe("LSP providers", () => {
 		expect(toLspDiagnostics(document, result)).toEqual([]);
 		expect(semanticTokens(document, result).data.length).toBeGreaterThan(0);
 	});
+
+	test("shared completion, definition и rename связывают housing", async () => {
+		const sharedSource = `housing Main {
+ remote Storage via d5
+ Storage.command = 1
+ var copy = Storage.command
+}
+housing Storage {
+ shared var command = 0
+}`;
+		const document = TextDocument.create("file:///shared.icx", "icx", 1, sharedSource);
+		const result = await compile(sharedSource);
+		const items = completions(document, { line: 2, character: 9 }, result);
+		expect(items.some((item) => item.label === "command")).toBeTrue();
+		expect(items.some((item) => item.label === "Pressure")).toBeFalse();
+		const position = { line: 2, character: 10 };
+		expect(definition(document, position, result)?.range.start.line).toBe(6);
+		expect(references(document, position, result, true)).toHaveLength(3);
+		expect(rename(document, position, "request", result)?.changes?.[document.uri]).toHaveLength(3);
+		expect(JSON.stringify(hover(document, position, result))).toContain("Storage.stack[0]");
+	});
 });

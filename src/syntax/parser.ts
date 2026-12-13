@@ -143,7 +143,7 @@ class Parser {
 				this.index++;
 				continue;
 			}
-			if (/^var\b/.test(code)) {
+			if (/^(?:shared\s+)?var\b/.test(code)) {
 				statements.push(this.parseVariableLine(line));
 				this.index++;
 				continue;
@@ -260,7 +260,7 @@ class Parser {
 		}
 		const initText = parts[0]?.text ?? "";
 		let init: VariableDeclaration | Expression | undefined;
-		if (/^var\b/.test(initText)) {
+		if (/^(?:shared\s+)?var\b/.test(initText)) {
 			init = this.parseVariable(initText, bodyOffset + (parts[0]?.offset ?? 0));
 		} else if (initText) {
 			init = this.parseExpressionText(initText, bodyOffset + (parts[0]?.offset ?? 0));
@@ -329,22 +329,23 @@ class Parser {
 	}
 
 	private parseVariable(text: string, start: number): VariableDeclaration {
-		const match = text.match(/^var\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+in\s+((?:r(?:1[0-7]|[0-9]))|sp|ra))?\s*(?:=\s*([\s\S]*))?$/);
+		const match = text.match(/^(shared\s+)?var\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+in\s+((?:r(?:1[0-7]|[0-9]))|sp|ra))?\s*(?:=\s*([\s\S]*))?$/);
 		if (!match) {
-			this.diagnostics.push(error("ICX006", "Ожидается var name [in rN] [= expression]", { start, end: start + text.length }));
+			this.diagnostics.push(error("ICX006", "Ожидается [shared] var name [in rN] [= expression]", { start, end: start + text.length }));
 			return {
 				kind: "VariableDeclaration",
 				name: { kind: "Identifier", name: `invalid_${start}`, span: { start, end: start + text.length } },
 				span: { start, end: start + text.length },
 			};
 		}
-		const nameOffset = text.indexOf(match[1]!);
-		const initializerText = match[3]?.trim();
+		const nameOffset = text.indexOf(match[2]!);
+		const initializerText = match[4]?.trim();
 		const initializerOffset = initializerText ? text.lastIndexOf(initializerText) : text.length;
 		return {
 			kind: "VariableDeclaration",
-			name: { kind: "Identifier", name: match[1]!, span: { start: start + nameOffset, end: start + nameOffset + match[1]!.length } },
-			pin: match[2],
+			name: { kind: "Identifier", name: match[2]!, span: { start: start + nameOffset, end: start + nameOffset + match[2]!.length } },
+			shared: Boolean(match[1]),
+			pin: match[3],
 			initializer: initializerText
 				? this.parseExpressionText(initializerText, start + initializerOffset)
 				: undefined,

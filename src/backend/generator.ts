@@ -250,6 +250,11 @@ class Generator {
 					this.emit(`move ${target} ${constant}`, expression.span);
 					return;
 				}
+				const shared = this.referenceSymbols.get(this.key(expression.property.span));
+				if (shared) {
+					this.load(shared, target, expression.span);
+					return;
+				}
 				const device = this.device(expression.object);
 				if (device) this.emit(`l ${target} ${device} ${expression.property.name}`, expression.span);
 				return;
@@ -388,6 +393,21 @@ class Generator {
 			return "r14";
 		}
 		if (expression.left.kind === "MemberExpression") {
+			const shared = this.referenceSymbols.get(this.key(expression.left.property.span));
+			if (shared) {
+				if (expression.operator === "=") {
+					this.emitInto(expression.right, "r14");
+				} else {
+					this.load(shared, "r14", expression.left.span);
+					this.housing.needsStack = true;
+					this.emit(`push r14`, expression.span);
+					this.emitInto(expression.right, "r14");
+					this.emit(`pop r15`, expression.span);
+					this.emit(`${binaryOpcodes[expression.operator[0]!]} r14 r15 r14`, expression.span);
+				}
+				this.store(shared, "r14", expression.span);
+				return "r14";
+			}
 			const device = this.device(expression.left.object);
 			if (!device) return "r14";
 			if (expression.operator === "=") {
@@ -424,6 +444,13 @@ class Generator {
 			}
 		}
 		if (expression.argument.kind === "MemberExpression") {
+			const shared = this.referenceSymbols.get(this.key(expression.argument.property.span));
+			if (shared) {
+				this.load(shared, "r14", expression.span);
+				this.emit(`${opcode} r14 r14 1`, expression.span);
+				this.store(shared, "r14", expression.span);
+				return "r14";
+			}
 			const device = this.device(expression.argument.object);
 			if (device) {
 				this.emit(`l r14 ${device} ${expression.argument.property.name}`, expression.span);
@@ -503,7 +530,7 @@ class Generator {
 		if (location.kind === "register") {
 			if (location.register !== target) this.emit(`move ${target} ${location.register}`, sourceSpan);
 		} else {
-			this.emit(`get ${target} ${location.device ?? "db"} ${location.address}`, sourceSpan);
+			this.emit(`get ${target} ${this.memoryDevice(symbol) ?? "db"} ${location.address}`, sourceSpan);
 		}
 	}
 
@@ -512,11 +539,21 @@ class Generator {
 		if (!location) return;
 		if (location.kind === "register") {
 			if (location.register !== operand) this.emit(`move ${location.register} ${operand}`, sourceSpan);
-		} else if (location.device) {
-			this.emit(`put ${location.device} ${location.address} ${operand}`, sourceSpan);
+			return;
+		}
+		const device = this.memoryDevice(symbol);
+		if (device) {
+			this.emit(`put ${device} ${location.address} ${operand}`, sourceSpan);
 		} else {
 			this.emit(`poke ${location.address} ${operand}`, sourceSpan);
 		}
+	}
+
+	private memoryDevice(symbol: VariableSymbol): string | undefined {
+		if (symbol.housing !== this.housing) {
+			return this.housing.remotes.find((remote) => remote.target === symbol.housing)?.device;
+		}
+		return symbol.location?.kind === "memory" ? symbol.location.device : undefined;
 	}
 
 	private device(expression: Expression): string | undefined {
