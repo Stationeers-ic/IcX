@@ -1,0 +1,526 @@
+import { error, warning, type Diagnostic, type SourceSpan } from "../core/diagnostics";
+import { CONSTANT_SET, IC10_KEYWORDS, isDeviceName, isLogicName, isRegisterName, LOGIC_NAMES } from "../ic10-metadata";
+import type {
+	Expression,
+	HousingStatement,
+	Program,
+	RawStatement,
+	RemoteStatement,
+	Statement,
+	VariableDeclaration,
+} from "../syntax/ast";
+import type { VariableLocation } from "../backend/locations";
+
+export interface VariableSymbol {
+	kind: "variable";
+	name: string;
+	declaration: VariableDeclaration;
+	scope: Scope;
+	housing: HousingUnit;
+	pin?: string;
+	references: SymbolReference[];
+	location?: VariableLocation;
+}
+
+export interface AliasSymbol {
+	kind: "alias";
+	name: string;
+	target: string;
+	span: SourceSpan;
+	housing: HousingUnit;
+	references: SymbolReference[];
+}
+
+export interface DefineSymbol {
+	kind: "define";
+	name: string;
+	value: string;
+	span: SourceSpan;
+	housing: HousingUnit;
+	references: SymbolReference[];
+}
+
+export type Symbol = VariableSymbol | AliasSymbol | DefineSymbol;
+
+export interface SymbolReference {
+	name: string;
+	span: SourceSpan;
+	symbol: Symbol;
+	raw?: RawStatement;
+}
+
+export interface Scope {
+	parent?: Scope;
+	span: SourceSpan;
+	symbols: Map<string, VariableSymbol>;
+}
+
+export interface RemoteLink {
+	declaration: RemoteStatement;
+	target: HousingUnit;
+	device: string;
+}
+
+export interface HousingUnit {
+	name: string;
+	statement?: HousingStatement;
+	body: Statement[];
+	span: SourceSpan;
+	scope: Scope;
+	variables: VariableSymbol[];
+	aliases: Map<string, AliasSymbol>;
+	defines: Map<string, DefineSymbol>;
+	remotes: RemoteLink[];
+	remoteSlots: number;
+	localSlots: number;
+	needsStack: boolean;
+}
+
+export interface AnalysisResult {
+	ast: Program;
+	diagnostics: Diagnostic[];
+	housings: HousingUnit[];
+	references: SymbolReference[];
+	declarations: SymbolReference[];
+	bodyScopes: Map<Statement[], Scope>;
+	rawReferences: Map<RawStatement, SymbolReference[]>;
+}
+
+interface WalkContext {
+	housing: HousingUnit;
+	scope: Scope;
+	loopDepth: number;
+}
+
+const mathFunctions = new Set([
+	"abs",
+	"acos",
+	"asin",
+	"atan",
+	"atan2",
+	"ceil",
+	"clamp",
+	"cos",
+	"exp",
+	"floor",
+	"lerp",
+	"log",
+	"max",
+	"min",
+	"pow",
+	"rand",
+	"round",
+	"sgn",
+	"sin",
+	"sqrt",
+	"tan",
+	"trunc",
+]);
+
+export function analyzeAst(ast: Program, parserDiagnostics: Diagnostic[]): AnalysisResult {
+	const analyzer = new Analyzer(ast, parserDiagnostics);
+	return analyzer.run();
+}
+
+class Analyzer {
+	private readonly diagnostics: Diagnostic[];
+	private readonly housings: HousingUnit[] = [];
+	private readonly references: SymbolReference[] = [];
+	private readonly declarations: SymbolReference[] = [];
+	private readonly bodyScopes = new Map<Statement[], Scope>();
+	private readonly rawReferences = new Map<RawStatement, SymbolReference[]>();
+
+	constructor(private readonly ast: Program, parserDiagnostics: Diagnostic[]) {
+		this.diagnostics = [...parserDiagnostics];
+	}
+
+	run(): AnalysisResult {
+		const housingStatements = this.ast.body.filter((statement): statement is HousingStatement => statement.kind === "HousingStatement");
+		if (housingStatements.length) {
+			for (const statement of this.ast.body) {
+				if (statement.kind !== "HousingStatement" && statement.kind !== "RawStatement") {
+					this.diagnostics.push(error("ICX201", "В multi-housing программе код должен находиться внутри housing", statement.span));
+				}
+			}
+			for (const statement of housingStatements) this.createHousing(statement);
+		} else {
+			this.createHousing(undefined, this.ast.body, this.ast.span);
+		}
+		for (const housing of this.housings) {
+			this.bodyScopes.set(housing.body, housing.scope);
+			this.walkStatements(housing.body, { housing, scope: housing.scope, loopDepth: 0 });
+		}
+		this.resolveRemotes();
+		return {
+			ast: this.ast,
+			diagnostics: this.diagnostics,
+			housings: this.housings,
+			references: this.references,
+			declarations: this.declarations,
+			bodyScopes: this.bodyScopes,
+			rawReferences: this.rawReferences,
+		};
+	}
+
+	private createHousing(statement?: HousingStatement, body: Statement[] = statement?.body ?? [], sourceSpan: SourceSpan = statement?.span ?? this.ast.span): void {
+		const name = statement?.name.name ?? "Main";
+		if (this.housings.some((housing) => housing.name === name)) {
+			this.diagnostics.push(error("ICX202", `Housing ${name} объявлен повторно`, statement?.name.span ?? sourceSpan, name));
+			return;
+		}
+		const scope: Scope = { span: sourceSpan, symbols: new Map() };
+		this.housings.push({
+			name,
+			statement,
+			body,
+			span: sourceSpan,
+			scope,
+			variables: [],
+			aliases: new Map(),
+			defines: new Map(),
+			remotes: [],
+			remoteSlots: 0,
+			localSlots: 0,
+			needsStack: false,
+		});
+	}
+
+	private walkStatements(statements: Statement[], context: WalkContext): void {
+		for (const statement of statements) {
+			switch (statement.kind) {
+				case "VariableDeclaration": {
+					const existing = context.scope.symbols.get(statement.name.name);
+					if (existing) {
+						this.diagnostics.push(error("ICX203", `Переменная ${statement.name.name} уже объявлена в этой области`, statement.name.span, context.housing.name));
+					}
+					const symbol: VariableSymbol = {
+						kind: "variable",
+						name: statement.name.name,
+						declaration: statement,
+						scope: context.scope,
+						housing: context.housing,
+						pin: statement.pin,
+						references: [],
+					};
+					context.scope.symbols.set(symbol.name, symbol);
+					context.housing.variables.push(symbol);
+					this.declarations.push({ name: symbol.name, span: statement.name.span, symbol });
+					if (statement.initializer) this.walkExpression(statement.initializer, context, "read");
+					break;
+				}
+				case "RawStatement":
+					this.walkRaw(statement, context);
+					break;
+				case "ExpressionStatement":
+					this.walkExpression(statement.expression, context, "statement");
+					break;
+				case "BlockStatement": {
+					const scope = this.childScope(context.scope, statement.span);
+					this.bodyScopes.set(statement.body, scope);
+					this.walkStatements(statement.body, { ...context, scope });
+					break;
+				}
+				case "IfStatement": {
+					this.walkExpression(statement.test, context, "read");
+					const thenScope = this.childScope(context.scope, statement.span);
+					const elseScope = this.childScope(context.scope, statement.span);
+					this.bodyScopes.set(statement.consequent, thenScope);
+					this.bodyScopes.set(statement.alternate, elseScope);
+					this.walkStatements(statement.consequent, { ...context, scope: thenScope });
+					this.walkStatements(statement.alternate, { ...context, scope: elseScope });
+					break;
+				}
+				case "WhileStatement": {
+					this.walkExpression(statement.test, context, "read");
+					const scope = this.childScope(context.scope, statement.span);
+					this.bodyScopes.set(statement.body, scope);
+					this.walkStatements(statement.body, { housing: context.housing, scope, loopDepth: context.loopDepth + 1 });
+					break;
+				}
+				case "ForStatement": {
+					const scope = this.childScope(context.scope, statement.span);
+					this.bodyScopes.set(statement.body, scope);
+					const inner = { housing: context.housing, scope, loopDepth: context.loopDepth + 1 };
+					if (statement.init) {
+						if (statement.init.kind === "VariableDeclaration") this.walkStatements([statement.init], inner);
+						else this.walkExpression(statement.init, inner, "statement");
+					}
+					if (statement.test) this.walkExpression(statement.test, inner, "read");
+					if (statement.update) this.walkExpression(statement.update, inner, "statement");
+					this.walkStatements(statement.body, inner);
+					break;
+				}
+				case "BreakStatement":
+				case "ContinueStatement":
+					if (context.loopDepth === 0) {
+						this.diagnostics.push(error("ICX204", `${statement.kind === "BreakStatement" ? "break" : "continue"} допустим только внутри цикла`, statement.span, context.housing.name));
+					}
+					break;
+				case "RemoteStatement":
+					break;
+				case "HousingStatement":
+					this.diagnostics.push(error("ICX205", "Housing не может быть вложенным", statement.span, context.housing.name));
+					break;
+			}
+		}
+	}
+
+	private walkExpression(expression: Expression, context: WalkContext, usage: "read" | "statement"): void {
+		switch (expression.kind) {
+			case "Identifier": {
+				const symbol = this.resolveVariable(context.scope, expression.name);
+				if (symbol) {
+					this.addReference(expression.name, expression.span, symbol);
+					return;
+				}
+				const alias = context.housing.aliases.get(expression.name);
+				if (alias) {
+					this.addReference(expression.name, expression.span, alias);
+					return;
+				}
+				const define = context.housing.defines.get(expression.name);
+				if (define) {
+					this.addReference(expression.name, expression.span, define);
+					return;
+				}
+				if (!isDeviceName(expression.name) && !isRegisterName(expression.name) && !IC10_KEYWORDS.has(expression.name) && !CONSTANT_SET.has(expression.name)) {
+					this.diagnostics.push(error("ICX206", `Неизвестное имя ${expression.name}`, expression.span, context.housing.name));
+				}
+				return;
+			}
+			case "MemberExpression": {
+				const fullName = expression.object.kind === "Identifier" ? `${expression.object.name}.${expression.property.name}` : "";
+				if (fullName && CONSTANT_SET.has(fullName)) return;
+				if (expression.object.kind === "Identifier") {
+					const object = expression.object;
+					const variable = this.resolveVariable(context.scope, object.name);
+					const alias = context.housing.aliases.get(object.name);
+					if (variable) this.addReference(object.name, object.span, variable);
+					else if (alias) this.addReference(object.name, object.span, alias);
+					else if (!isDeviceName(object.name) && !isRegisterName(object.name)) {
+						this.diagnostics.push(error("ICX207", `Неизвестное устройство ${object.name}`, object.span, context.housing.name));
+					}
+				} else {
+					this.walkExpression(expression.object, context, "read");
+				}
+				if (!isLogicName(expression.property.name)) {
+					this.diagnostics.push(error("ICX208", `Неизвестный LogicType ${expression.property.name}`, expression.property.span, context.housing.name));
+				}
+				return;
+			}
+			case "CallExpression": {
+				if (expression.callee.kind === "Identifier") {
+					const name = expression.callee.name;
+					if (name === "HASH" || name === "STR") {
+						if (expression.arguments.length !== 1 || expression.arguments[0]?.kind !== "StringLiteral") {
+							this.diagnostics.push(error("ICX209", `${name} ожидает один строковый литерал`, expression.span, context.housing.name));
+						}
+						return;
+					}
+					if (!mathFunctions.has(name)) {
+						this.diagnostics.push(error("ICX210", `Неизвестная функция ${name}`, expression.callee.span, context.housing.name));
+					}
+					for (const argument of expression.arguments) this.walkExpression(argument, context, "read");
+					return;
+				}
+				if (expression.callee.kind === "MemberExpression") {
+					this.walkExpression(expression.callee, context, "statement");
+					if (expression.arguments.length > 1) {
+						this.diagnostics.push(error("ICX211", "Команда устройства принимает не более одного аргумента", expression.span, context.housing.name));
+					}
+					for (const argument of expression.arguments) this.walkExpression(argument, context, "read");
+					if (usage === "read") {
+						this.diagnostics.push(error("ICX212", "Команда устройства не возвращает значение; используйте device.Property для чтения", expression.span, context.housing.name));
+					}
+					return;
+				}
+				this.diagnostics.push(error("ICX213", "Такой вызов не поддерживается", expression.span, context.housing.name));
+				return;
+			}
+			case "AssignmentExpression":
+				this.validateTarget(expression.left, context);
+				this.walkExpression(expression.right, context, "read");
+				return;
+			case "UpdateExpression":
+				this.validateTarget(expression.argument, context);
+				return;
+			case "UnaryExpression":
+				this.walkExpression(expression.argument, context, "read");
+				return;
+			case "BinaryExpression":
+				this.walkExpression(expression.left, context, "read");
+				this.walkExpression(expression.right, context, "read");
+				return;
+			case "NumberLiteral":
+			case "StringLiteral":
+			case "BooleanLiteral":
+				return;
+		}
+	}
+
+	private validateTarget(expression: Expression, context: WalkContext): void {
+		if (expression.kind === "Identifier") {
+			const symbol = this.resolveVariable(context.scope, expression.name);
+			if (symbol) this.addReference(expression.name, expression.span, symbol);
+			else this.diagnostics.push(error("ICX214", `Присваивание неизвестной переменной ${expression.name}`, expression.span, context.housing.name));
+			return;
+		}
+		if (expression.kind === "MemberExpression") {
+			this.walkExpression(expression, context, "statement");
+			return;
+		}
+		this.diagnostics.push(error("ICX215", "Присваивание возможно только в переменную или свойство устройства", expression.span, context.housing.name));
+	}
+
+	private walkRaw(statement: RawStatement, context: WalkContext): void {
+		const text = statement.text;
+		const code = text.replace(/#.*$/, "");
+		const parts = code.trim().split(/\s+/);
+		const opcode = parts[0]?.toLowerCase();
+		const offset = statement.span.start + text.indexOf(code.trim());
+		if (opcode === "alias" && parts[1] && parts[2]) {
+			const name = parts[1];
+			const symbol: AliasSymbol = {
+				kind: "alias",
+				name,
+				target: parts[2],
+				span: { start: offset + code.trim().indexOf(name), end: offset + code.trim().indexOf(name) + name.length },
+				housing: context.housing,
+				references: [],
+			};
+			if (context.housing.aliases.has(name) || context.housing.defines.has(name)) {
+				this.diagnostics.push(error("ICX216", `Имя ${name} уже объявлено`, symbol.span, context.housing.name));
+			}
+			context.housing.aliases.set(name, symbol);
+			this.declarations.push({ name, span: symbol.span, symbol });
+		} else if (opcode === "define" && parts[1]) {
+			const name = parts[1];
+			const nameIndex = code.trim().indexOf(name);
+			const symbol: DefineSymbol = {
+				kind: "define",
+				name,
+				value: parts.slice(2).join(" "),
+				span: { start: offset + nameIndex, end: offset + nameIndex + name.length },
+				housing: context.housing,
+				references: [],
+			};
+			context.housing.defines.set(name, symbol);
+			this.declarations.push({ name, span: symbol.span, symbol });
+		}
+		const references: SymbolReference[] = [];
+		const identifier = /[A-Za-z_][A-Za-z0-9_]*/g;
+		let match: RegExpExecArray | null;
+		while ((match = identifier.exec(code)) !== null) {
+			const name = match[0];
+			if (name.toLowerCase() === opcode) continue;
+			if (opcode === "alias" && name === parts[1]) continue;
+			if (opcode === "define" && name === parts[1]) continue;
+			const symbol = this.resolveVariable(context.scope, name) ?? context.housing.aliases.get(name) ?? context.housing.defines.get(name);
+			if (!symbol) continue;
+			const reference = this.addReference(name, { start: statement.span.start + match.index, end: statement.span.start + match.index + name.length }, symbol, statement);
+			references.push(reference);
+		}
+		this.rawReferences.set(statement, references);
+		const last = parts.at(-1);
+		if (["j", "jal"].includes(opcode ?? "") && last && /^-?\d+$/.test(last)) {
+			this.diagnostics.push(warning("ICX217", "Числовой переход зависит от финальной раскладки строк", statement.span, context.housing.name));
+		}
+		if ((opcode === "jr" || opcode?.startsWith("br")) && last && /^-?\d+$/.test(last)) {
+			this.diagnostics.push(warning("ICX218", "Относительный переход сохраняется как есть и безопасен только внутри непрерывного raw-блока", statement.span, context.housing.name));
+		}
+	}
+
+	private resolveRemotes(): void {
+		const byName = new Map(this.housings.map((housing) => [housing.name, housing]));
+		for (const housing of this.housings) {
+			for (const statement of housing.body) {
+				if (statement.kind !== "RemoteStatement") continue;
+				const target = byName.get(statement.housing.name);
+				if (!target) {
+					this.diagnostics.push(error("ICX219", `Неизвестный housing ${statement.housing.name}`, statement.housing.span, housing.name));
+					continue;
+				}
+				if (target === housing) {
+					this.diagnostics.push(error("ICX220", "Housing не может быть удалённой памятью самого себя", statement.span, housing.name));
+					continue;
+				}
+				const device = this.deviceName(statement.device, housing);
+				if (!device) {
+					this.diagnostics.push(error("ICX221", "remote via ожидает d0–d5 или известный alias устройства", statement.device.span, housing.name));
+					continue;
+				}
+				housing.remotes.push({ declaration: statement, target, device });
+			}
+		}
+		const visiting = new Set<HousingUnit>();
+		const visited = new Set<HousingUnit>();
+		const visit = (housing: HousingUnit): void => {
+			if (visiting.has(housing)) {
+				this.diagnostics.push(error("ICX222", "Циклическая зависимость remote-памяти", housing.span, housing.name));
+				return;
+			}
+			if (visited.has(housing)) return;
+			visiting.add(housing);
+			for (const remote of housing.remotes) visit(remote.target);
+			visiting.delete(housing);
+			visited.add(housing);
+		};
+		for (const housing of this.housings) visit(housing);
+	}
+
+	private deviceName(expression: Expression, housing: HousingUnit): string | undefined {
+		if (expression.kind !== "Identifier") return undefined;
+		if (isDeviceName(expression.name)) return expression.name;
+		return housing.aliases.get(expression.name)?.target;
+	}
+
+	private childScope(parent: Scope, sourceSpan: SourceSpan): Scope {
+		return { parent, span: sourceSpan, symbols: new Map() };
+	}
+
+	private resolveVariable(scope: Scope, name: string): VariableSymbol | undefined {
+		let current: Scope | undefined = scope;
+		while (current) {
+			const symbol = current.symbols.get(name);
+			if (symbol) return symbol;
+			current = current.parent;
+		}
+		return undefined;
+	}
+
+	private addReference(name: string, sourceSpan: SourceSpan, symbol: Symbol, raw?: RawStatement): SymbolReference {
+		const reference: SymbolReference = { name, span: sourceSpan, symbol, raw };
+		this.references.push(reference);
+		symbol.references.push(reference);
+		return reference;
+	}
+}
+
+export function findReferenceAt(analysis: AnalysisResult, offset: number): SymbolReference | undefined {
+	return [...analysis.references, ...analysis.declarations].find((reference) => reference.span.start <= offset && offset <= reference.span.end);
+}
+
+export function visibleVariablesAt(analysis: AnalysisResult, housing: HousingUnit, offset: number): VariableSymbol[] {
+	const belongsToHousing = (candidate: Scope): boolean => {
+		let root = candidate;
+		while (root.parent) root = root.parent;
+		return root === housing.scope;
+	};
+	const candidates = [housing.scope, ...analysis.bodyScopes.values()].filter(
+		(scope) => belongsToHousing(scope) && scope.span.start <= offset && offset <= scope.span.end,
+	);
+	candidates.sort((a, b) => (a.span.end - a.span.start) - (b.span.end - b.span.start));
+	let scope: Scope | undefined = candidates[0] ?? housing.scope;
+	const symbols = new Map<string, VariableSymbol>();
+	while (scope) {
+		for (const [name, symbol] of scope.symbols) {
+			if (!symbols.has(name) && symbol.declaration.span.start <= offset) symbols.set(name, symbol);
+		}
+		scope = scope.parent;
+	}
+	return [...symbols.values()];
+}
+
+export function devicePropertyNames(): string[] {
+	return LOGIC_NAMES;
+}

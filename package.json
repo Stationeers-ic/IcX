@@ -1,0 +1,34 @@
+{
+  "name": "icx",
+  "version": "0.1.0",
+  "description": "IcX to IC10 compiler and language server",
+  "module": "src/index.ts",
+  "main": "./dist/index.js",
+  "types": "./src/index.ts",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "icx": "./dist/cli.js",
+    "icx-lsp": "./dist/lsp/server.js"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "build": "bun run typecheck && bun build src/index.ts src/cli.ts src/lsp/server.ts --outdir dist --target node --format esm --sourcemap",
+    "compile": "bun src/cli.ts compile",
+    "lsp": "bun src/lsp/server.ts --stdio"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/node": "^26.6.12"
+  },
+  "peerDependencies": {
+    "typescript": "^7"
+  },
+  "dependencies": {
+    "@stationeers-ic/ic10": "^0.3.10",
+    "json5": "^2.2.3",
+    "vscode-languageserver": "^11.0.2",
+    "vscode-languageserver-textdocument": "^1.0.16"
+  }
+}

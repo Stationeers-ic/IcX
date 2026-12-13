@@ -1,0 +1,120 @@
+#!/usr/bin/env bun
+import {
+	createConnection,
+	ProposedFeatures,
+	TextDocuments,
+	TextDocumentSyncKind,
+	type InitializeParams,
+	type InitializeResult,
+} from "vscode-languageserver/node";
+import { TextDocument } from "vscode-languageserver-textdocument";
+import { compile, type CompileResult } from "../compiler";
+import {
+	completions,
+	definition,
+	documentSymbols,
+	formatting,
+	hover,
+	references,
+	rename,
+	semanticTokens,
+	semanticTokensLegend,
+	toLspDiagnostics,
+} from "./providers";
+
+const connection = createConnection(ProposedFeatures.all);
+const documents = new TextDocuments(TextDocument);
+const cache = new Map<string, { version: number; result: Promise<CompileResult> }>();
+
+function getResult(document: TextDocument): Promise<CompileResult> {
+	const cached = cache.get(document.uri);
+	if (cached?.version === document.version) return cached.result;
+	const result = compile(document.getText());
+	cache.set(document.uri, { version: document.version, result });
+	return result;
+}
+
+connection.onInitialize((_params: InitializeParams): InitializeResult => ({
+	capabilities: {
+		textDocumentSync: TextDocumentSyncKind.Incremental,
+		completionProvider: { triggerCharacters: [".", " "], resolveProvider: false },
+		hoverProvider: true,
+		definitionProvider: true,
+		referencesProvider: true,
+		documentSymbolProvider: true,
+		renameProvider: { prepareProvider: false },
+		documentFormattingProvider: true,
+		semanticTokensProvider: { legend: semanticTokensLegend, full: true },
+	},
+	serverInfo: { name: "IcX Language Server", version: "0.1.0" },
+}));
+
+documents.onDidChangeContent(async ({ document }) => {
+	const result = await getResult(document);
+	if (cache.get(document.uri)?.version !== document.version) return;
+	await connection.sendDiagnostics({ uri: document.uri, diagnostics: toLspDiagnostics(document, result) });
+});
+
+documents.onDidClose(({ document }) => {
+	cache.delete(document.uri);
+	void connection.sendDiagnostics({ uri: document.uri, diagnostics: [] });
+});
+
+connection.onCompletion(async (params) => {
+	const document = documents.get(params.textDocument.uri);
+	return document ? completions(document, params.position, await getResult(document)) : [];
+});
+
+connection.onHover(async (params) => {
+	const document = documents.get(params.textDocument.uri);
+	return document ? hover(document, params.position, await getResult(document)) : null;
+});
+
+connection.onDefinition(async (params) => {
+	const document = documents.get(params.textDocument.uri);
+	return document ? definition(document, params.position, await getResult(document)) ?? null : null;
+});
+
+connection.onReferences(async (params) => {
+	const document = documents.get(params.textDocument.uri);
+	return document ? references(document, params.position, await getResult(document), params.context.includeDeclaration) : [];
+});
+
+connection.onRenameRequest(async (params) => {
+	const document = documents.get(params.textDocument.uri);
+	return document ? rename(document, params.position, params.newName, await getResult(document)) ?? null : null;
+});
+
+connection.onDocumentSymbol(async (params) => {
+	const document = documents.get(params.textDocument.uri);
+	return document ? documentSymbols(document, await getResult(document)) : [];
+});
+
+connection.onDocumentFormatting(async (params) => {
+	const document = documents.get(params.textDocument.uri);
+	return document ? formatting(document, await getResult(document)) : [];
+});
+
+connection.languages.semanticTokens.on(async (params) => {
+	const document = documents.get(params.textDocument.uri);
+	return document ? semanticTokens(document, await getResult(document)) : { data: [] };
+});
+
+connection.onRequest("icx/compile", async (params: { textDocument: { uri: string } }) => {
+	const document = documents.get(params.textDocument.uri);
+	if (!document) return { outputs: [], diagnostics: [] };
+	const result = await getResult(document);
+	return {
+		outputs: result.outputs.map((output) => ({
+			name: output.name,
+			fileName: output.fileName,
+			code: output.code,
+			sourceMap: output.sourceMap,
+		})),
+		diagnostics: toLspDiagnostics(document, result),
+	};
+});
+
+connection.onShutdown(() => cache.clear());
+documents.listen(connection);
+connection.listen();

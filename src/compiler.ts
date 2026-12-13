@@ -1,0 +1,95 @@
+import { i18n, Languages, ValidateIc10Runner } from "@stationeers-ic/ic10";
+import { analyzeAst, type AnalysisResult } from "./analysis/analyzer";
+import { allocateVariables } from "./backend/allocator";
+import { generateIc10, type GeneratedOutput } from "./backend/generator";
+import { error, warning, type Diagnostic, type DiagnosticSeverity } from "./core/diagnostics";
+import { STATIONEERS_GAME_LIMITS, type TargetLimits } from "./core/target";
+import { parse } from "./syntax/parser";
+
+export interface CompileOptions {
+	limits?: Partial<TargetLimits>;
+	validate?: boolean;
+}
+
+export interface CompileResult {
+	analysis: AnalysisResult;
+	outputs: GeneratedOutput[];
+	diagnostics: Diagnostic[];
+}
+
+let localization: Promise<unknown> | undefined;
+
+export function analyze(source: string): AnalysisResult {
+	const { ast, diagnostics } = parse(source);
+	return analyzeAst(ast, diagnostics);
+}
+
+export async function compile(source: string, options: CompileOptions = {}): Promise<CompileResult> {
+	const analysis = analyze(source);
+	const diagnostics = [...analysis.diagnostics];
+	const limits = { ...STATIONEERS_GAME_LIMITS, ...options.limits };
+	if (diagnostics.some((diagnostic) => diagnostic.severity === "error")) {
+		return { analysis, outputs: [], diagnostics };
+	}
+	diagnostics.push(...allocateVariables(analysis, limits));
+	if (diagnostics.some((diagnostic) => diagnostic.severity === "error")) {
+		return { analysis, outputs: [], diagnostics };
+	}
+	const generated = generateIc10(analysis);
+	diagnostics.push(...generated.diagnostics);
+	for (const output of generated.outputs) {
+		checkLimits(output, limits, diagnostics);
+		if (options.validate !== false && output.code) {
+			await ensureLocalization();
+			const validationErrors = await ValidateIc10Runner.validate(output.code, {
+				stack_length: limits.stackSize,
+				register_length: 18,
+			});
+			for (const validationError of validationErrors) {
+				const line = validationError.line ?? 0;
+				const mapped = output.sourceMap[line];
+				const sourceSpan = mapped
+					? { start: mapped.sourceStart, end: mapped.sourceEnd }
+					: analysis.housings.find((housing) => housing.name === output.name)?.span ?? { start: 0, end: source.length };
+				const severity: DiagnosticSeverity = validationError.severity === "warning" || validationError.severity === "weak"
+					? "warning"
+					: "error";
+				const diagnostic = {
+					code: `IC10.${validationError.code || "VALIDATION"}`,
+					message: validationError.message || "Ошибка IC10",
+					severity,
+					span: sourceSpan,
+					housing: output.name,
+				};
+				diagnostics.push(diagnostic);
+			}
+		}
+	}
+	return { analysis, outputs: generated.outputs, diagnostics };
+}
+
+function checkLimits(output: GeneratedOutput, limits: TargetLimits, diagnostics: Diagnostic[]): void {
+	const sourceSpan = output.sourceMap[0]
+		? { start: output.sourceMap[0].sourceStart, end: output.sourceMap[0].sourceEnd }
+		: { start: 0, end: 0 };
+	if (output.lines.length > limits.maxLines) {
+		diagnostics.push(error("ICX501", `${output.name}: ${output.lines.length} строк при пределе ${limits.maxLines}`, sourceSpan, output.name));
+	}
+	output.lines.forEach((line, index) => {
+		if (line.text.length > limits.maxLineLength) {
+			diagnostics.push(error("ICX502", `${output.name}:${index + 1}: строка длиннее ${limits.maxLineLength} символов`, line.span, output.name));
+		}
+	});
+	const bytes = new TextEncoder().encode(output.code.replace(/\n/g, "\r\n")).length;
+	if (bytes > limits.maxBytes) {
+		diagnostics.push(error("ICX503", `${output.name}: ${bytes} байт при пределе ${limits.maxBytes}`, sourceSpan, output.name));
+	}
+	if (output.lines.length >= limits.maxLines - 8) {
+		diagnostics.push(warning("ICX504", `${output.name}: осталось ${Math.max(0, limits.maxLines - output.lines.length)} строк IC10`, sourceSpan, output.name));
+	}
+}
+
+async function ensureLocalization(): Promise<void> {
+	localization ??= i18n.init({ lng: "en", fallbackLng: "en", resources: Languages });
+	await localization;
+}
