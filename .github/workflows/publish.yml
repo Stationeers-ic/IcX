@@ -84,7 +84,7 @@ jobs:
           access: public
 
       - name: Show npm publication result
-        run: echo "Published package ID: ${{ steps.npm_publish.outputs.id }}"
+        run: echo "Published package ID = ${{ steps.npm_publish.outputs.id }}"
 
       - name: Verify npm publication
         run: npm view "@stationeers-ic/icx@${{ steps.version.outputs.current_version }}" version --registry https://registry.npmjs.org
