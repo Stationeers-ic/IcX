@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.3] - 2026-12-13
+
+### Fixed
+
+- Compilation and final IC10 validation work on Node.js 20 through `@stationeers-ic/ic10` 0.3.12
+
 ## [0.1.2] - 2026-12-13
 
 ### Added
