@@ -1,5 +1,5 @@
 {
-  "name": "icx",
+  "name": "@stationeers-ic/icx",
   "version": "0.1.0",
   "description": "IcX to IC10 compiler and language server",
   "module": "src/index.ts",
@@ -11,6 +11,9 @@
     "icx": "./dist/cli.js",
     "icx-lsp": "./dist/lsp/server.js"
   },
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "bun test",

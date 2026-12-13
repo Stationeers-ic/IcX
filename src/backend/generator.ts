@@ -1,4 +1,4 @@
-import type { AnalysisResult, HousingUnit, VariableSymbol } from "../analysis/analyzer";
+import type { AnalysisResult, HousingUnit, RemoteLink, VariableSymbol } from "../analysis/analyzer";
 import { error, type Diagnostic, type SourceSpan } from "../core/diagnostics";
 import { CONSTANT_SET, isDeviceName, isRegisterName, MATH_FUNCTION_ARITY } from "../ic10-metadata";
 import type { Expression, Statement, VariableDeclaration } from "../syntax/ast";
@@ -92,6 +92,7 @@ class Generator {
 			if (housing.needsStack) {
 				this.lines.unshift({ text: `move sp ${housing.localSlots + housing.remoteSlots}`, span: housing.span });
 			}
+			if (this.useAlias) this.lines.unshift(...this.remoteAliasLines());
 			if (this.useComments) this.lines.unshift(...this.connectionHeader());
 			this.outputs.push({
 				name: housing.name,
@@ -272,7 +273,7 @@ class Generator {
 			return;
 		}
 		if (expression.kind === "UpdateExpression") {
-			this.emitUpdate(expression);
+			this.emitUpdate(expression, false);
 			return;
 		}
 		if (expression.kind === "CallExpression" && expression.callee.kind === "MemberExpression") {
@@ -353,7 +354,7 @@ class Generator {
 				return;
 			}
 			case "UpdateExpression": {
-				const result = this.emitUpdate(expression);
+				const result = this.emitUpdate(expression, true);
 				if (result !== target) this.emit(`move ${target} ${result}`, expression.span);
 				return;
 			}
@@ -528,48 +529,59 @@ class Generator {
 		return "r14";
 	}
 
-	private emitUpdate(expression: Extract<Expression, { kind: "UpdateExpression" }>): string {
-		const amount = expression.operator === "++" ? 1 : -1;
-		const opcode = amount === 1 ? "add" : "sub";
+	private emitUpdate(expression: Extract<Expression, { kind: "UpdateExpression" }>, valueUsed: boolean): string {
+		const opcode = expression.operator === "++" ? "add" : "sub";
+		const preserveOld = valueUsed && !expression.prefix;
 		if (expression.argument.kind === "Identifier") {
 			const symbol = this.referenceSymbols.get(this.key(expression.argument.span));
 			if (symbol?.location?.kind === "register") {
 				const target = symbol.location.register;
+				if (preserveOld) this.emit(`move r14 ${target}`, expression.span);
 				this.emit(`${opcode} ${target} ${target} 1`, expression.span);
-				return target;
+				return preserveOld ? "r14" : target;
 			}
 			if (symbol) {
 				this.load(symbol, "r14", expression.span);
+				if (preserveOld) this.emit("move r15 r14", expression.span);
 				this.emit(`${opcode} r14 r14 1`, expression.span);
 				this.store(symbol, "r14", expression.span);
-				return "r14";
+				return preserveOld ? "r15" : "r14";
 			}
 		}
 		if (expression.argument.kind === "IndexExpression") {
 			const array = this.arraySymbol(expression.argument.object);
 			if (!array?.location || array.location.kind !== "memory") return "r14";
 			this.housing.needsStack = true;
+			if (preserveOld) this.emit("push r13", expression.span);
 			this.emitArrayAddress(expression.argument.index, array, "r14");
 			this.emit("push r14", expression.argument.span);
 			this.emit("get r14 db r14", expression.argument.span);
+			if (preserveOld) this.emit("move r13 r14", expression.span);
 			this.emit(`${opcode} r14 r14 1`, expression.span);
 			this.emit("pop r15", expression.span);
 			this.emit("poke r15 r14", expression.span);
+			if (preserveOld) {
+				this.emit("move r14 r13", expression.span);
+				this.emit("pop r13", expression.span);
+			}
 			return "r14";
 		}
 		if (expression.argument.kind === "MemberExpression") {
 			const shared = this.referenceSymbols.get(this.key(expression.argument.property.span));
 			if (shared) {
 				this.load(shared, "r14", expression.span);
+				if (preserveOld) this.emit("move r15 r14", expression.span);
 				this.emit(`${opcode} r14 r14 1`, expression.span);
 				this.store(shared, "r14", expression.span);
-				return "r14";
+				return preserveOld ? "r15" : "r14";
 			}
 			const device = this.device(expression.argument.object);
 			if (device) {
 				this.emit(`l r14 ${device} ${expression.argument.property.name}`, expression.span);
+				if (preserveOld) this.emit("move r15 r14", expression.span);
 				this.emit(`${opcode} r14 r14 1`, expression.span);
 				this.emit(`s ${device} ${expression.argument.property.name} r14`, expression.span);
+				return preserveOld ? "r15" : "r14";
 			}
 		}
 		return "r14";
@@ -684,16 +696,47 @@ class Generator {
 	}
 
 	private memoryDevice(symbol: VariableSymbol): string | undefined {
-		let device: string | undefined;
+		const location = symbol.location;
+		let remote: RemoteLink | undefined;
 		if (symbol.housing !== this.housing) {
-			device = this.housing.remotes.find((remote) => remote.target === symbol.housing)?.device;
-		} else {
-			device = symbol.location?.kind === "memory" ? symbol.location.device : undefined;
+			remote = this.housing.remotes.find((candidate) => candidate.target === symbol.housing);
+		} else if (location?.kind === "memory" && location.device) {
+			remote = this.housing.remotes.find(
+				(candidate) => candidate.target === location.provider && candidate.device === location.device,
+			);
 		}
-		if (device && this.useAlias) {
-			return [...this.housing.aliases.values()].find((alias) => alias.target === device)?.name ?? device;
+		if (remote) return this.useAlias ? this.remoteAlias(remote) : remote.device;
+		return location?.kind === "memory" ? location.device : undefined;
+	}
+
+	private remoteAlias(remote: RemoteLink): string {
+		const declaration = remote.declaration.device;
+		if (declaration.kind === "Identifier") {
+			const alias = this.housing.aliases.get(declaration.name);
+			if (alias) return alias.name;
 		}
-		return device;
+		return remote.target.name;
+	}
+
+	private remoteAliasLines(): GeneratedLine[] {
+		const lines: GeneratedLine[] = [];
+		const emitted = new Set<string>();
+		for (const remote of this.housing.remotes) {
+			const declaration = remote.declaration.device;
+			if (declaration.kind === "Identifier" && this.housing.aliases.has(declaration.name)) continue;
+			const name = remote.target.name;
+			if (emitted.has(name)) continue;
+			emitted.add(name);
+			const conflict = this.housing.aliases.get(name);
+			if (conflict) {
+				if (conflict.target !== remote.device) {
+					this.diagnostics.push(error("ICX407", `Автоматический alias ${name} конфликтует с alias ${conflict.target}`, remote.declaration.span, this.housing.name));
+				}
+				continue;
+			}
+			lines.push({ text: `alias ${name} ${remote.device}`, span: remote.declaration.span });
+		}
+		return lines;
 	}
 
 	private device(expression: Expression): string | undefined {

@@ -24,6 +24,20 @@ var result = values[0] + values[1] + values[2] + values.length`;
 		expect(runner.realContext.chip.registers.get(registerFor(result, "result"))).toBe(62);
 	});
 
+	test("prefix и postfix сохраняют значение элемента и результат выражения", async () => {
+		const source = `var values = [5]
+var index = 0
+var previous = values[index]++
+var current = ++values[index]
+var result = previous * 100 + current * 10 + values[0]`;
+		const result = await compile(source);
+		expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);
+		const runner = await execute(createHousing(result.outputs[0]!.code));
+		expect(runner.realContext.chip.registers.get(registerFor(result, "previous"))).toBe(5);
+		expect(runner.realContext.chip.registers.get(registerFor(result, "current"))).toBe(7);
+		expect(runner.realContext.chip.registers.get(registerFor(result, "result"))).toBe(577);
+	});
+
 	test("итерирует вперёд с break/continue и назад", async () => {
 		const source = `var values = [1, 2, 3, 4]
 var sum = 0

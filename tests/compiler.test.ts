@@ -113,6 +113,44 @@ housing Storage {
 		const result = await compile(source);
 		expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);
 		expect(result.outputs[0]?.code).toContain("get r0 storage 0");
+		expect(result.outputs[0]?.code).not.toContain("alias Storage d5");
+	});
+
+	test("use alias создаёт alias для прямых remote-подключений", async () => {
+		const source = `use alias
+housing Main {
+ remote Storage via d5
+ remote Storage2 via d4
+ Storage.command = 20
+ var received = Storage2.response
+}
+housing Storage {
+ shared var command = 0
+}
+housing Storage2 {
+ shared var response = 0
+}`;
+		const result = await compile(source);
+		expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);
+		const code = result.outputs[0]?.code;
+		expect(code).toStartWith("alias Storage d5\nalias Storage2 d4\n");
+		expect(code).toContain("put Storage 0 r14");
+		expect(code).toContain("get r0 Storage2 0");
+	});
+
+	test("remote spill тоже использует автоматический alias", async () => {
+		const source = `use alias
+housing Main {
+ remote Storage via d5
+ var a = 1
+ var b = 2
+}
+housing Storage {
+}`;
+		const result = await compile(source, { limits: { variableRegisters: 0, stackSize: 1 } });
+		expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);
+		expect(result.outputs[0]?.code).toStartWith("alias Storage d5\n");
+		expect(result.outputs[0]?.code).toContain("put Storage 0 r14");
 	});
 
 	test("неизвестная use-директива даёт отдельную диагностику", () => {

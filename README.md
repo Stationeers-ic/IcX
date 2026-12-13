@@ -54,7 +54,7 @@ move r0 1
 
 Directives are placed at the beginning of the file. In a multi-housing program they can also be placed at the beginning of a `housing` block.
 
-- `use alias` keeps `alias name dN` declarations and alias operands in IC10, so the game can show the assigned device names. Without this directive, the compiler removes device aliases and replaces their uses with physical pins.
+- `use alias` keeps `alias name dN` declarations and alias operands in IC10, so the game can show the assigned device names. A direct `remote Storage via d5` declaration also emits `alias Storage d5` at the beginning of the program and uses `Storage` in `get`/`put`. Without this directive, the compiler removes device aliases and replaces their uses with physical pins.
 - `use comment` preserves standalone and inline `#` comments and adds a device-connection header to each output. Without this directive, generated IC10 contains no comments.
 
 ```icx
@@ -102,7 +102,7 @@ The `var name in rN` declaration pins a variable to register `r0–r13`. Without
 - parentheses and IC10 functions: `sqrt`, `pow`, `min`, `max`, `clamp`, `sin`, `cos`, `round`, and others;
 - compile-time `HASH("text")` and `STR("text")`.
 
-At runtime, all values are IC10 numbers. Arithmetic is performed by generated game instructions.
+At runtime, all values are IC10 numbers. Arithmetic is performed by generated game instructions. Prefix `++x`/`--x` returns the updated value, while postfix `x++`/`x--` returns the value from before the update.
 
 ## Arrays
 
