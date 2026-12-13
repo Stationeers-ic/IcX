@@ -1,5 +1,5 @@
-import { error, warning, type Diagnostic, type SourceSpan } from "../core/diagnostics";
-import { CONSTANT_SET, IC10_KEYWORDS, isDeviceName, isLogicName, isRegisterName, LOGIC_NAMES } from "../ic10-metadata";
+import { error, information, warning, type Diagnostic, type SourceSpan } from "../core/diagnostics";
+import { CONSTANT_SET, IC10_KEYWORDS, isDeviceName, isLogicName, isRegisterName, LOGIC_NAMES, MATH_FUNCTION_ARITY } from "../ic10-metadata";
 import type {
 	Expression,
 	HousingStatement,
@@ -92,31 +92,6 @@ interface WalkContext {
 	loopDepth: number;
 }
 
-const mathFunctions = new Set([
-	"abs",
-	"acos",
-	"asin",
-	"atan",
-	"atan2",
-	"ceil",
-	"clamp",
-	"cos",
-	"exp",
-	"floor",
-	"lerp",
-	"log",
-	"max",
-	"min",
-	"pow",
-	"rand",
-	"round",
-	"sgn",
-	"sin",
-	"sqrt",
-	"tan",
-	"trunc",
-]);
-
 export function analyzeAst(ast: Program, parserDiagnostics: Diagnostic[]): AnalysisResult {
 	const analyzer = new Analyzer(ast, parserDiagnostics);
 	return analyzer.run();
@@ -151,6 +126,7 @@ class Analyzer {
 			this.walkStatements(housing.body, { housing, scope: housing.scope, loopDepth: 0 });
 		}
 		this.resolveRemotes();
+		this.runStaticChecks();
 		return {
 			ast: this.ast,
 			diagnostics: this.diagnostics,
@@ -186,12 +162,25 @@ class Analyzer {
 	}
 
 	private walkStatements(statements: Statement[], context: WalkContext): void {
+		let unreachable = false;
+		let reportedUnreachable = false;
 		for (const statement of statements) {
+			if (statement.kind === "RawStatement" && /^[A-Za-z_]\w*:/.test(statement.text)) unreachable = false;
+			if (unreachable && !reportedUnreachable) {
+				this.diagnostics.push(warning("ICX232", "Код недостижим после break или continue", statement.span, context.housing.name));
+				reportedUnreachable = true;
+			}
 			switch (statement.kind) {
 				case "VariableDeclaration": {
 					const existing = context.scope.symbols.get(statement.name.name);
 					if (existing) {
 						this.diagnostics.push(error("ICX203", `Переменная ${statement.name.name} уже объявлена в этой области`, statement.name.span, context.housing.name));
+					}
+					if (context.scope.parent) {
+						const shadowed = this.resolveVariable(context.scope.parent, statement.name.name);
+						if (shadowed) {
+							this.diagnostics.push(information("ICX231", `Переменная ${statement.name.name} скрывает внешнее объявление`, statement.name.span, context.housing.name));
+						}
 					}
 					const symbol: VariableSymbol = {
 						kind: "variable",
@@ -221,6 +210,9 @@ class Analyzer {
 					break;
 				}
 				case "IfStatement": {
+					if (statement.test.kind === "BooleanLiteral") {
+						this.diagnostics.push(information("ICX233", `Условие всегда ${statement.test.value ? "истинно" : "ложно"}`, statement.test.span, context.housing.name));
+					}
 					this.walkExpression(statement.test, context, "read");
 					const thenScope = this.childScope(context.scope, statement.span);
 					const elseScope = this.childScope(context.scope, statement.span);
@@ -232,6 +224,9 @@ class Analyzer {
 				}
 				case "WhileStatement": {
 					this.walkExpression(statement.test, context, "read");
+					if (statement.test.kind === "BooleanLiteral" && statement.test.value && !this.hasLoopBoundary(statement.body)) {
+						this.diagnostics.push(warning("ICX234", "Бесконечный цикл не содержит yield, sleep или break", statement.test.span, context.housing.name));
+					}
 					const scope = this.childScope(context.scope, statement.span);
 					this.bodyScopes.set(statement.body, scope);
 					this.walkStatements(statement.body, { housing: context.housing, scope, loopDepth: context.loopDepth + 1 });
@@ -262,6 +257,7 @@ class Analyzer {
 					this.diagnostics.push(error("ICX205", "Housing не может быть вложенным", statement.span, context.housing.name));
 					break;
 			}
+			if (statement.kind === "BreakStatement" || statement.kind === "ContinueStatement") unreachable = true;
 		}
 	}
 
@@ -276,11 +272,18 @@ class Analyzer {
 				const alias = context.housing.aliases.get(expression.name);
 				if (alias) {
 					this.addReference(expression.name, expression.span, alias);
+					if (usage === "read") {
+						this.diagnostics.push(error("ICX237", `Alias устройства ${expression.name} не является числовым значением`, expression.span, context.housing.name));
+					}
 					return;
 				}
 				const define = context.housing.defines.get(expression.name);
 				if (define) {
 					this.addReference(expression.name, expression.span, define);
+					return;
+				}
+				if (isDeviceName(expression.name) && usage === "read") {
+					this.diagnostics.push(error("ICX238", `Устройство ${expression.name} нельзя использовать как число; прочитайте его свойство`, expression.span, context.housing.name));
 					return;
 				}
 				if (!isDeviceName(expression.name) && !isRegisterName(expression.name) && !IC10_KEYWORDS.has(expression.name) && !CONSTANT_SET.has(expression.name)) {
@@ -317,8 +320,11 @@ class Analyzer {
 						}
 						return;
 					}
-					if (!mathFunctions.has(name)) {
+					const arity = MATH_FUNCTION_ARITY[name];
+					if (arity === undefined) {
 						this.diagnostics.push(error("ICX210", `Неизвестная функция ${name}`, expression.callee.span, context.housing.name));
+					} else if (expression.arguments.length !== arity) {
+						this.diagnostics.push(error("ICX226", `${name} ожидает аргументов: ${arity}, получено: ${expression.arguments.length}`, expression.span, context.housing.name));
 					}
 					for (const argument of expression.arguments) this.walkExpression(argument, context, "read");
 					return;
@@ -348,12 +354,22 @@ class Analyzer {
 				this.walkExpression(expression.argument, context, "read");
 				return;
 			case "BinaryExpression":
+				if ((expression.operator === "/" || expression.operator === "%") && this.isZeroLiteral(expression.right)) {
+					this.diagnostics.push(warning("ICX235", `${expression.operator === "/" ? "Деление" : "Модуль"} с нулевым делителем имеет специальную численную семантику IC10`, expression.right.span, context.housing.name));
+				}
+				if (expression.left.kind === "StringLiteral" || expression.right.kind === "StringLiteral") {
+					this.diagnostics.push(error("ICX236", "Строки не поддерживаются бинарными операторами", expression.span, context.housing.name));
+				}
 				this.walkExpression(expression.left, context, "read");
 				this.walkExpression(expression.right, context, "read");
 				return;
 			case "NumberLiteral":
-			case "StringLiteral":
 			case "BooleanLiteral":
+				return;
+			case "StringLiteral":
+				if (usage === "read") {
+					this.diagnostics.push(error("ICX239", "Строковый литерал допустим только в HASH() или STR()", expression.span, context.housing.name));
+				}
 				return;
 		}
 	}
@@ -472,6 +488,34 @@ class Analyzer {
 		if (expression.kind !== "Identifier") return undefined;
 		if (isDeviceName(expression.name)) return expression.name;
 		return housing.aliases.get(expression.name)?.target;
+	}
+
+	private runStaticChecks(): void {
+		for (const housing of this.housings) {
+			for (const symbol of housing.variables) {
+				if (symbol.references.length === 0 && !symbol.name.startsWith("_")) {
+					this.diagnostics.push(information("ICX230", `Переменная ${symbol.name} объявлена, но не используется`, symbol.declaration.name.span, housing.name));
+				}
+			}
+		}
+	}
+
+	private hasLoopBoundary(statements: Statement[]): boolean {
+		for (const statement of statements) {
+			if (statement.kind === "BreakStatement") return true;
+			if (statement.kind === "RawStatement" && ["yield", "sleep"].includes(statement.opcode ?? "")) return true;
+			if (statement.kind === "BlockStatement" && this.hasLoopBoundary(statement.body)) return true;
+			if (statement.kind === "IfStatement" && (this.hasLoopBoundary(statement.consequent) || this.hasLoopBoundary(statement.alternate))) return true;
+		}
+		return false;
+	}
+
+	private isZeroLiteral(expression: Expression): boolean {
+		if (expression.kind !== "NumberLiteral") return false;
+		const raw = expression.raw.replaceAll("_", "");
+		if (raw.startsWith("$")) return Number.parseInt(raw.slice(1), 16) === 0;
+		if (raw.startsWith("%")) return Number.parseInt(raw.slice(1), 2) === 0;
+		return Number(raw) === 0;
 	}
 
 	private childScope(parent: Scope, sourceSpan: SourceSpan): Scope {

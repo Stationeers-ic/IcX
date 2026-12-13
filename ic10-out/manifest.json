@@ -1,0 +1,56 @@
+{
+  "source": "test.icx",
+  "outputs": [
+    {
+      "name": "Main",
+      "file": "Main.ic10",
+      "sourceMap": [
+        {
+          "outputLine": 0,
+          "sourceStart": 12,
+          "sourceEnd": 14
+        },
+        {
+          "outputLine": 1,
+          "sourceStart": 19,
+          "sourceEnd": 24
+        },
+        {
+          "outputLine": 2,
+          "sourceStart": 27,
+          "sourceEnd": 28
+        },
+        {
+          "outputLine": 3,
+          "sourceStart": 19,
+          "sourceEnd": 28
+        },
+        {
+          "outputLine": 4,
+          "sourceStart": 31,
+          "sourceEnd": 38
+        },
+        {
+          "outputLine": 5,
+          "sourceStart": 16,
+          "sourceEnd": 61
+        },
+        {
+          "outputLine": 6,
+          "sourceStart": 16,
+          "sourceEnd": 61
+        },
+        {
+          "outputLine": 7,
+          "sourceStart": 54,
+          "sourceEnd": 55
+        },
+        {
+          "outputLine": 8,
+          "sourceStart": 16,
+          "sourceEnd": 61
+        }
+      ]
+    }
+  ]
+}

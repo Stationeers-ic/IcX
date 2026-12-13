@@ -1,6 +1,6 @@
 import type { AnalysisResult, HousingUnit, VariableSymbol } from "../analysis/analyzer";
 import { error, type Diagnostic, type SourceSpan } from "../core/diagnostics";
-import { CONSTANT_SET, isDeviceName, isRegisterName } from "../ic10-metadata";
+import { CONSTANT_SET, isDeviceName, isRegisterName, MATH_FUNCTION_ARITY } from "../ic10-metadata";
 import type { Expression, Statement, VariableDeclaration } from "../syntax/ast";
 import { SCRATCH_REGISTERS } from "./locations";
 
@@ -54,31 +54,6 @@ const branchOpcodes: Record<string, [string, string]> = {
 	"<": ["blt", "bge"],
 	">=": ["bge", "blt"],
 	"<=": ["ble", "bgt"],
-};
-
-const mathArity: Record<string, number> = {
-	abs: 1,
-	acos: 1,
-	asin: 1,
-	atan: 1,
-	atan2: 2,
-	ceil: 1,
-	clamp: 3,
-	cos: 1,
-	exp: 1,
-	floor: 1,
-	lerp: 3,
-	log: 1,
-	max: 2,
-	min: 2,
-	pow: 2,
-	rand: 0,
-	round: 1,
-	sgn: 1,
-	sin: 1,
-	sqrt: 1,
-	tan: 1,
-	trunc: 1,
 };
 
 export function generateIc10(analysis: AnalysisResult): GenerateResult {
@@ -472,7 +447,7 @@ class Generator {
 			if (argument?.kind === "StringLiteral") this.emit(`move ${target} ${name}(${argument.raw})`, expression.span);
 			return;
 		}
-		const arity = mathArity[name];
+		const arity = MATH_FUNCTION_ARITY[name];
 		if (arity === undefined) {
 			this.emit(`move ${target} 0`, expression.span);
 			return;

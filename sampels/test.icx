@@ -1,0 +1,7 @@
+var value = 10
+
+if value > 0
+  value--
+else
+  value = 0
+endif

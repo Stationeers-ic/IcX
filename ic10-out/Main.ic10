@@ -1,0 +1,9 @@
+move r0 10
+move r14 r0
+move r15 0
+ble r14 r15 __icx_Main_else_0
+sub r0 r0 1
+j __icx_Main_endif_1
+__icx_Main_else_0:
+move r0 0
+__icx_Main_endif_1:

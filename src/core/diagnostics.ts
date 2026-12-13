@@ -24,3 +24,7 @@ export function error(code: string, message: string, sourceSpan: SourceSpan, hou
 export function warning(code: string, message: string, sourceSpan: SourceSpan, housing?: string): Diagnostic {
 	return { code, message, severity: "warning", span: sourceSpan, housing };
 }
+
+export function information(code: string, message: string, sourceSpan: SourceSpan, housing?: string): Diagnostic {
+	return { code, message, severity: "information", span: sourceSpan, housing };
+}
