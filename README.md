@@ -31,6 +31,7 @@ A `<name>.ic10` file is generated for each housing. A single-file program withou
 ## First example
 
 ```icx
+use alias
 var a = 0
 alias furnace d0
 
@@ -48,6 +49,34 @@ move r0 1
 ```
 
 `if true` is resolved at compile time. The nested `var a` shadows the outer variable until the end of its block.
+
+## Output directives
+
+Directives are placed at the beginning of the file. In a multi-housing program they can also be placed at the beginning of a `housing` block.
+
+- `use alias` keeps `alias name dN` declarations and alias operands in IC10, so the game can show the assigned device names. Without this directive, the compiler removes device aliases and replaces their uses with physical pins.
+- `use comment` preserves standalone and inline `#` comments and adds a device-connection header to each output. Without this directive, generated IC10 contains no comments.
+
+```icx
+use alias
+use comment
+
+# Furnace control
+alias furnace d0
+var temperature = furnace.Temperature # Current temperature
+```
+
+Result:
+
+```ic10
+# Device connections:
+# d0: furnace
+# Furnace control
+alias furnace d0
+l r0 furnace Temperature # Current temperature
+```
+
+The header also includes remote-memory connections and device names or prefabs supplied by the IC10 environment.
 
 ## Variables and expressions
 
@@ -75,9 +104,38 @@ The `var name in rN` declaration pins a variable to register `r0–r13`. Without
 
 At runtime, all values are IC10 numbers. Arithmetic is performed by generated game instructions.
 
+## Arrays
+
+```icx
+var values = [10, 20, 30]
+var index = 1
+
+var first = values[0]
+var selected = values[index]
+values[index + 1] = selected * 2
+values[0] += 5
+values[2]++
+var count = values.length
+
+var sum = 0
+for value in values {
+  sum += value
+}
+
+var backwards = 0
+for value in reverse values
+  backwards = backwards * 10 + value
+endfor
+```
+
+Arrays contain IC10 numbers and occupy consecutive local memory cells. Initializer expressions are evaluated once, in declaration order. Indices are zero-based; constant out-of-range indices are diagnosed at compile time, while dynamic expressions must produce a valid index at runtime.
+
+`for item in array` visits elements from first to last, and `for item in reverse array` visits them from last to first. Both brace-delimited and `endfor` forms support nesting, `break`, and `continue`. The loop variable receives a copy of the current element; use `array[index] = value` to change the array itself. Arrays cannot be pinned to registers or declared as `shared var`.
+
 ## Devices
 
 ```icx
+use alias
 alias furnace d0
 
 var temperature = furnace.Temperature

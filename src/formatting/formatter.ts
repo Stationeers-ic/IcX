@@ -70,6 +70,8 @@ function needsSpace(tokens: Token[], index: number): boolean {
 	const previous = tokens[index - 1]!;
 	if (current.value === "." || previous.value === ".") return false;
 	if (current.value === ")" || previous.value === "(") return false;
+	if (current.value === "]" || previous.value === "[") return false;
+	if (current.value === "[") return previous.type !== "identifier" && ![")", "]"].includes(previous.value);
 	if (current.value === "," || current.value === ";") return false;
 	if (previous.value === "," || previous.value === ";") return true;
 	if (current.value === "{") return true;
@@ -93,7 +95,7 @@ function isUnary(tokens: Token[], index: number): boolean {
 	}
 	if (index === 0) return true;
 	const previous = tokens[index - 1]!;
-	return previous.value === "(" || previous.value === "," || previous.value === ";" || isOperator(previous.value);
+	return previous.value === "(" || previous.value === "[" || previous.value === "," || previous.value === ";" || isOperator(previous.value);
 }
 
 function isOperator(value: string): boolean {

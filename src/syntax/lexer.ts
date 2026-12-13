@@ -9,7 +9,7 @@ export interface Token {
 
 const multiOperators = ["==", "!=", ">=", "<=", "&&", "||", "++", "--", "+=", "-=", "*=", "/=", "%=", "<<", ">>"];
 const singleOperators = new Set(["+", "-", "*", "/", "%", ">", "<", "=", "!", "~", "&", "|", "^"]);
-const punctuation = new Set(["(", ")", ".", ",", ";"]);
+const punctuation = new Set(["(", ")", "[", "]", ".", ",", ";"]);
 
 export class Lexer {
 	private offset = 0;

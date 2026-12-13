@@ -30,7 +30,7 @@ import { getDeviceDefinition, type IcxDeviceBinding, type IcxDeviceProperty } fr
 import type { MemberExpression } from "../syntax/ast";
 import { formatIcx, type IcxFormatOptions } from "../formatting/formatter";
 
-const keywords = ["var", "shared", "in", "if", "else", "endif", "while", "endwhile", "for", "endfor", "break", "continue", "housing", "remote", "via", "true", "false"];
+const keywords = ["use", "alias", "comment", "var", "shared", "in", "if", "else", "endif", "while", "endwhile", "for", "endfor", "reverse", "break", "continue", "housing", "remote", "via", "true", "false"];
 const tokenTypes = ["keyword", "variable", "function", "property", "number", "comment", "string", "operator", "type"];
 const tokenModifiers = ["declaration", "definition", "readonly", "writeonly", "deprecated"];
 
@@ -56,6 +56,17 @@ export function completions(document: TextDocument, position: TextDocumentPositi
 	const housing = housingAt(result.analysis, offset);
 	const memberMatch = before.match(/([A-Za-z_][A-Za-z0-9_]*|d[0-5]|db)\.[A-Za-z0-9_]*$/);
 	if (memberMatch) {
+		const array = housing
+			? visibleVariablesAt(result.analysis, housing, offset).find((symbol) => symbol.name === memberMatch[1] && symbol.arrayLength !== undefined)
+			: undefined;
+		if (array) {
+			return [{
+				label: "length",
+				kind: CompletionItemKind.Property,
+				detail: `number · ${array.arrayLength}`,
+				documentation: { kind: MarkupKind.Markdown, value: `Number of elements in \`${array.name}\`: **${array.arrayLength}**` },
+			}];
+		}
 		const binding = housing ? deviceBindingForName(housing, memberMatch[1]!) : undefined;
 		const definition = binding ? getDeviceDefinition(binding.prefabName) : undefined;
 		if (binding && definition) {
@@ -172,9 +183,10 @@ export function documentSymbols(document: TextDocument, result: CompileResult): 
 	for (const housing of result.analysis.housings) {
 		const children: DocumentSymbol[] = [];
 		for (const variable of housing.variables) {
+			if (variable.internal) continue;
 			children.push(symbol(
 				variable.name,
-				SymbolKind.Variable,
+				variable.arrayLength !== undefined ? SymbolKind.Array : SymbolKind.Variable,
 				document,
 				variable.declaration.span,
 				variable.declaration.name.span,
@@ -309,7 +321,11 @@ function locationText(symbol: Extract<SymbolReference["symbol"], { kind: "variab
 	if (!symbol.location) return `variable ${symbol.name}`;
 	if (symbol.location.kind === "register") return `${symbol.name} → ${symbol.location.register}`;
 	const remote = symbol.location.device ? ` via ${symbol.location.device}` : "";
-	return `${symbol.name} → ${symbol.location.provider.name}.stack[${symbol.location.address}]${remote}`;
+	const range = symbol.arrayLength !== undefined
+		? `${symbol.location.address}..${symbol.location.address + symbol.arrayLength - 1}`
+		: `${symbol.location.address}`;
+	const type = symbol.arrayLength !== undefined ? `array[${symbol.arrayLength}] ` : "";
+	return `${symbol.name} ${type}→ ${symbol.location.provider.name}.stack[${range}]${remote}`;
 }
 
 function declarationReference(analysis: AnalysisResult, reference: SymbolReference): SymbolReference {

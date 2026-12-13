@@ -2,6 +2,7 @@ import { error, type Diagnostic, type SourceSpan } from "../core/diagnostics";
 import { INSTRUCTION_SET } from "../ic10-metadata";
 import type {
 	Expression,
+	ForOfStatement,
 	ForStatement,
 	HousingStatement,
 	Identifier,
@@ -9,6 +10,7 @@ import type {
 	Program,
 	RemoteStatement,
 	Statement,
+	UseStatement,
 	VariableDeclaration,
 	WhileStatement,
 } from "./ast";
@@ -17,6 +19,7 @@ import { Lexer, type Token } from "./lexer";
 interface SourceLine {
 	text: string;
 	code: string;
+	comment: string;
 	start: number;
 	end: number;
 	codeStart: number;
@@ -25,6 +28,7 @@ interface SourceLine {
 interface IfHeader {
 	code: string;
 	codeStart: number;
+	comment: string;
 	span: SourceSpan;
 }
 
@@ -73,7 +77,8 @@ class Parser {
 			const start = match.index;
 			const trimmed = text.trimStart();
 			const codeStart = start + text.length - trimmed.length;
-			this.lines.push({ text, code: stripComment(trimmed).trimEnd(), start, end: start + text.length, codeStart });
+			const { code, comment } = splitComment(trimmed);
+			this.lines.push({ text, code: code.trimEnd(), comment, start, end: start + text.length, codeStart });
 		}
 	}
 
@@ -90,6 +95,7 @@ class Parser {
 		while (this.index < this.lines.length) {
 			const line = this.lines[this.index]!;
 			if (!line.code.trim()) {
+				if (line.comment) statements.push(this.raw(line));
 				this.index++;
 				continue;
 			}
@@ -102,6 +108,11 @@ class Parser {
 			}
 			if (this.isRaw(line)) {
 				statements.push(this.raw(line));
+				this.index++;
+				continue;
+			}
+			if (/^use\b/.test(code)) {
+				statements.push(this.parseUse(line));
 				this.index++;
 				continue;
 			}
@@ -130,29 +141,40 @@ class Parser {
 				this.index++;
 				const body = this.parseStatements((value) => value.startsWith("}"));
 				const end = this.consumeBlockEnd("}", "блок");
-				statements.push({ kind: "BlockStatement", body, span: { start, end } });
+				statements.push({ kind: "BlockStatement", body, comment: line.comment, span: { start, end } });
 				continue;
 			}
 			if (/^break\b/.test(code)) {
-				statements.push({ kind: "BreakStatement", span: this.lineSpan(line) });
+				statements.push({ kind: "BreakStatement", comment: line.comment, span: this.lineSpan(line) });
 				this.index++;
 				continue;
 			}
 			if (/^continue\b/.test(code)) {
-				statements.push({ kind: "ContinueStatement", span: this.lineSpan(line) });
+				statements.push({ kind: "ContinueStatement", comment: line.comment, span: this.lineSpan(line) });
 				this.index++;
 				continue;
 			}
 			if (/^(?:shared\s+)?var\b/.test(code)) {
-				statements.push(this.parseVariableLine(line));
+				statements.push({ ...this.parseVariableLine(line), comment: line.comment });
 				this.index++;
 				continue;
 			}
 			const expression = this.parseExpressionText(line.code, line.codeStart);
-			if (expression) statements.push({ kind: "ExpressionStatement", expression, span: expression.span });
+			if (expression) statements.push({ kind: "ExpressionStatement", expression, comment: line.comment, span: expression.span });
 			this.index++;
 		}
 		return statements;
+	}
+
+	private parseUse(line: SourceLine): UseStatement {
+		const match = line.code.trim().match(/^use\s+(alias|comment)$/);
+		if (!match) this.diagnostics.push(error("ICX007", "Ожидается use alias или use comment", this.lineSpan(line)));
+		return {
+			kind: "UseStatement",
+			feature: match?.[1] === "alias" ? "alias" : "comment",
+			comment: line.comment,
+			span: this.lineSpan(line),
+		};
 	}
 
 	private parseIfChain(): IfStatement {
@@ -194,6 +216,7 @@ class Parser {
 				header = {
 					code: remainder,
 					codeStart: closer.codeStart + closer.code.indexOf(remainder),
+					comment: closer.comment,
 					span: this.lineSpan(closer),
 				};
 				continue;
@@ -224,6 +247,7 @@ class Parser {
 				test: clause.test,
 				consequent: clause.body,
 				alternate: result ? [result] : alternate,
+				comment: clause.header.comment,
 				span: { start: clause.header.span.start, end },
 			};
 			alternate = [];
@@ -246,17 +270,34 @@ class Parser {
 			braced ? code.startsWith("}") : /^endwhile\b/.test(code),
 		);
 		const end = this.consumeBlockEnd(braced ? "}" : "endwhile", "while");
-		return { kind: "WhileStatement", test, body, span: { start: header.span.start, end } };
+		return { kind: "WhileStatement", test, body, comment: header.comment, span: { start: header.span.start, end } };
 	}
 
-	private parseFor(): ForStatement {
+	private parseFor(): ForStatement | ForOfStatement {
 		const header = this.currentHeader();
 		const braced = header.code.endsWith("{");
 		const bodyText = header.code.replace(/^for\b/, "").replace(/\{$/, "").trim();
 		const bodyOffset = header.codeStart + findSubsequenceOffset(header.code, bodyText, 3);
+		const forOf = bodyText.match(/^([A-Za-z_][A-Za-z0-9_]*)\s+in\s+(?:(reverse)\s+)?([A-Za-z_][A-Za-z0-9_]*)$/);
+		if (forOf) {
+			const itemOffset = bodyOffset + bodyText.indexOf(forOf[1]!);
+			const arrayOffset = bodyOffset + bodyText.lastIndexOf(forOf[3]!);
+			this.index++;
+			const body = this.parseStatements((code) => (braced ? code.startsWith("}") : /^endfor\b/.test(code)));
+			const end = this.consumeBlockEnd(braced ? "}" : "endfor", "for");
+			return {
+				kind: "ForOfStatement",
+				item: { kind: "Identifier", name: forOf[1]!, span: { start: itemOffset, end: itemOffset + forOf[1]!.length } },
+				array: { kind: "Identifier", name: forOf[3]!, span: { start: arrayOffset, end: arrayOffset + forOf[3]!.length } },
+				reverse: Boolean(forOf[2]),
+				body,
+				comment: header.comment,
+				span: { start: header.span.start, end },
+			};
+		}
 		const parts = splitTopLevel(bodyText, ";");
 		if (parts.length !== 3) {
-			this.diagnostics.push(error("ICX003", "for ожидает: инициализация; условие; шаг", header.span));
+			this.diagnostics.push(error("ICX003", "for ожидает: инициализация; условие; шаг или item in [reverse] array", header.span));
 		}
 		const initText = parts[0]?.text ?? "";
 		let init: VariableDeclaration | Expression | undefined;
@@ -276,7 +317,7 @@ class Parser {
 		this.index++;
 		const body = this.parseStatements((code) => (braced ? code.startsWith("}") : /^endfor\b/.test(code)));
 		const end = this.consumeBlockEnd(braced ? "}" : "endfor", "for");
-		return { kind: "ForStatement", init, test, update, body, span: { start: header.span.start, end } };
+		return { kind: "ForStatement", init, test, update, body, comment: header.comment, span: { start: header.span.start, end } };
 	}
 
 	private parseHousing(): HousingStatement {
@@ -297,7 +338,7 @@ class Parser {
 		this.index++;
 		const body = this.parseStatements((code) => code.startsWith("}"));
 		const end = this.consumeBlockEnd("}", `housing ${name.name}`);
-		return { kind: "HousingStatement", name, body, span: { start: line.codeStart, end } };
+		return { kind: "HousingStatement", name, body, comment: line.comment, span: { start: line.codeStart, end } };
 	}
 
 	private parseRemote(): RemoteStatement {
@@ -320,6 +361,7 @@ class Parser {
 			kind: "RemoteStatement",
 			housing: { kind: "Identifier", name: match[1]!, span: { start: nameStart, end: nameStart + match[1]!.length } },
 			device: this.parseExpressionText(match[2]!, deviceOffset)!,
+			comment: line.comment,
 			span: this.lineSpan(line),
 		};
 	}
@@ -364,7 +406,7 @@ class Parser {
 	private currentHeader(): IfHeader {
 		const line = this.lines[this.index]!;
 		const code = line.code.trim();
-		return { code, codeStart: line.codeStart + line.code.indexOf(code), span: this.lineSpan(line) };
+		return { code, codeStart: line.codeStart + line.code.indexOf(code), comment: line.comment, span: this.lineSpan(line) };
 	}
 
 	private consumeBlockEnd(expected: string, name: string): number {
@@ -496,6 +538,24 @@ class ExpressionParser {
 				prefix: true,
 				span: { start: token.start, end: argument.span.end },
 			};
+		} else if (token.value === "[") {
+			this.index++;
+			const elements: Expression[] = [];
+			while (this.current().value !== "]" && this.current().type !== "eof") {
+				const element = this.parseExpression();
+				if (!element) break;
+				elements.push(element);
+				if (this.current().value === ",") this.index++;
+				else break;
+			}
+			const close = this.current();
+			if (close.value === "]") this.index++;
+			else this.diagnostics.push(error("ICX106", "Ожидалась ]", this.tokenSpan(close)));
+			expression = {
+				kind: "ArrayLiteral",
+				elements,
+				span: { start: token.start, end: close.type === "eof" ? (elements.at(-1)?.span.end ?? token.end) : close.end },
+			};
 		} else if (token.value === "(") {
 			this.index++;
 			const inner = this.parseExpression();
@@ -554,6 +614,21 @@ class ExpressionParser {
 				};
 				continue;
 			}
+			if (token.value === "[") {
+				this.index++;
+				const index = this.parseExpression();
+				const close = this.current();
+				if (close.value === "]") this.index++;
+				else this.diagnostics.push(error("ICX106", "Ожидалась ]", this.tokenSpan(close)));
+				if (!index) break;
+				expression = {
+					kind: "IndexExpression",
+					object: expression,
+					index,
+					span: { start: expression.span.start, end: close.type === "eof" ? index.span.end : close.end },
+				};
+				continue;
+			}
 			if (token.value === "++" || token.value === "--") {
 				this.index++;
 				expression = {
@@ -580,15 +655,19 @@ class ExpressionParser {
 }
 
 function stripComment(text: string): string {
+	return splitComment(text).code;
+}
+
+function splitComment(text: string): { code: string; comment: string } {
 	let quote = "";
 	for (let i = 0; i < text.length; i++) {
 		const char = text[i]!;
 		if ((char === '"' || char === "'") && text[i - 1] !== "\\") {
 			quote = quote === char ? "" : quote || char;
 		}
-		if (char === "#" && !quote) return text.slice(0, i);
+		if (char === "#" && !quote) return { code: text.slice(0, i), comment: text.slice(i).trim() };
 	}
-	return text;
+	return { code: text, comment: "" };
 }
 
 function findSubsequenceOffset(source: string, part: string, fallback: number): number {
@@ -606,8 +685,8 @@ function splitTopLevel(source: string, separator: string): { text: string; offse
 		const char = source[i]!;
 		if ((char === '"' || char === "'") && source[i - 1] !== "\\") quote = quote === char ? "" : quote || char;
 		if (quote) continue;
-		if (char === "(") depth++;
-		if (char === ")") depth--;
+		if (char === "(" || char === "[") depth++;
+		if (char === ")" || char === "]") depth--;
 		if (char === separator && depth === 0) {
 			const raw = source.slice(start, i);
 			const leading = raw.length - raw.trimStart().length;

@@ -66,6 +66,8 @@ class Generator {
 	private readonly referenceSymbols = new Map<string, VariableSymbol>();
 	private housing!: HousingUnit;
 	private lines: GeneratedLine[] = [];
+	private useAlias = false;
+	private useComments = false;
 	private labelId = 0;
 	private readonly loopStack: { breakLabel: string; continueLabel: string }[] = [];
 
@@ -81,12 +83,16 @@ class Generator {
 		for (const housing of this.analysis.housings) {
 			this.housing = housing;
 			this.lines = [];
+			this.useAlias = this.hasDirective(housing, "alias");
+			this.useComments = this.hasDirective(housing, "comment");
 			this.labelId = 0;
 			this.loopStack.length = 0;
+			if (housing.statement && this.useComments) this.emitGlobalComments();
 			this.emitStatements(housing.body);
 			if (housing.needsStack) {
 				this.lines.unshift({ text: `move sp ${housing.localSlots + housing.remoteSlots}`, span: housing.span });
 			}
+			if (this.useComments) this.lines.unshift(...this.connectionHeader());
 			this.outputs.push({
 				name: housing.name,
 				fileName: `${housing.name}.ic10`,
@@ -107,10 +113,26 @@ class Generator {
 	}
 
 	private emitStatement(statement: Statement): void {
+		const firstLine = this.lines.length;
+		this.emitStatementBody(statement);
+		if (!this.useComments || !statement.comment) return;
+		const line = this.lines[firstLine];
+		if (line) line.text += ` ${statement.comment}`;
+		else if (statement.kind !== "UseStatement") this.emit(statement.comment, statement.span);
+	}
+
+	private emitStatementBody(statement: Statement): void {
 		switch (statement.kind) {
 			case "VariableDeclaration": {
 				const symbol = this.housing.variables.find((candidate) => candidate.declaration === statement);
 				if (!symbol?.location) return;
+				if (statement.initializer?.kind === "ArrayLiteral" && symbol.location.kind === "memory") {
+					for (const [index, element] of statement.initializer.elements.entries()) {
+						this.emitInto(element, "r14");
+						this.emit(`poke ${symbol.location.address + index} r14`, element.span);
+					}
+					return;
+				}
 				const initializer = statement.initializer ?? { kind: "NumberLiteral", raw: "0", span: statement.span } as Expression;
 				if (symbol.location.kind === "register") {
 					this.emitInto(initializer, symbol.location.register);
@@ -122,14 +144,30 @@ class Generator {
 			}
 			case "RawStatement": {
 				let text = statement.text;
+				const code = stripComment(text).trim();
+				if (!code) {
+					if (this.useComments) this.emit(text, statement.span);
+					return;
+				}
+				if (statement.opcode === "alias" && !this.useAlias) {
+					const comment = commentText(text);
+					if (this.useComments && comment) this.emit(comment, statement.span);
+					return;
+				}
 				const references = [...(this.analysis.rawReferences.get(statement) ?? [])].sort((a, b) => b.span.start - a.span.start);
 				for (const reference of references) {
-					if (reference.symbol.kind !== "variable" || reference.symbol.location?.kind !== "register") continue;
+					let replacement: string | undefined;
+					if (reference.symbol.kind === "variable" && reference.symbol.location?.kind === "register") {
+						replacement = reference.symbol.location.register;
+					} else if (reference.symbol.kind === "alias" && !this.useAlias) {
+						replacement = reference.symbol.target;
+					}
+					if (!replacement) continue;
 					const start = reference.span.start - statement.span.start;
 					const end = reference.span.end - statement.span.start;
-					text = text.slice(0, start) + reference.symbol.location.register + text.slice(end);
+					text = text.slice(0, start) + replacement + text.slice(end);
 				}
-				this.emit(text, statement.span);
+				this.emit(this.useComments ? text : stripComment(text).trimEnd(), statement.span);
 				return;
 			}
 			case "ExpressionStatement":
@@ -172,6 +210,30 @@ class Generator {
 				this.emit(`${end}:`, statement.span);
 				return;
 			}
+			case "ForOfStatement": {
+				const symbols = this.analysis.forOfLoops.get(statement);
+				if (!symbols?.array.location || symbols.array.location.kind !== "memory") return;
+				const start = this.label("for_of_start");
+				const update = this.label("for_of_update");
+				const end = this.label("for_of_end");
+				this.setValue(symbols.index, statement.reverse ? symbols.array.arrayLength! - 1 : 0, statement.span);
+				this.emit(`${start}:`, statement.span);
+				this.load(symbols.index, "r14", statement.span);
+				this.emit(`${statement.reverse ? "blt" : "bge"} r14 ${statement.reverse ? 0 : symbols.array.arrayLength} ${end}`, statement.span);
+				this.emit(`add r15 r14 ${symbols.array.location.address}`, statement.span);
+				this.emit("get r14 db r15", statement.array.span);
+				this.store(symbols.item, "r14", statement.item.span);
+				this.loopStack.push({ breakLabel: end, continueLabel: update });
+				this.emitStatements(statement.body);
+				this.loopStack.pop();
+				this.emit(`${update}:`, statement.span);
+				this.load(symbols.index, "r14", statement.span);
+				this.emit(`${statement.reverse ? "sub" : "add"} r14 r14 1`, statement.span);
+				this.store(symbols.index, "r14", statement.span);
+				this.emit(`j ${start}`, statement.span);
+				this.emit(`${end}:`, statement.span);
+				return;
+			}
 			case "BreakStatement":
 				if (this.loopStack.length) this.emit(`j ${this.loopStack.at(-1)!.breakLabel}`, statement.span);
 				return;
@@ -180,6 +242,7 @@ class Generator {
 				return;
 			case "RemoteStatement":
 			case "HousingStatement":
+			case "UseStatement":
 				return;
 		}
 	}
@@ -235,6 +298,9 @@ class Generator {
 				this.diagnostics.push(error("ICX401", "Строка допустима только в HASH() или STR()", expression.span, this.housing.name));
 				this.emit(`move ${target} 0`, expression.span);
 				return;
+			case "ArrayLiteral":
+				this.emit(`move ${target} 0`, expression.span);
+				return;
 			case "Identifier": {
 				const symbol = this.referenceSymbols.get(this.key(expression.span));
 				if (symbol) {
@@ -245,6 +311,11 @@ class Generator {
 				return;
 			}
 			case "MemberExpression": {
+				const array = this.arraySymbol(expression.object);
+				if (array && expression.property.name === "length") {
+					this.emit(`move ${target} ${array.arrayLength}`, expression.span);
+					return;
+				}
 				const constant = this.constantName(expression);
 				if (constant) {
 					this.emit(`move ${target} ${constant}`, expression.span);
@@ -257,6 +328,14 @@ class Generator {
 				}
 				const device = this.device(expression.object);
 				if (device) this.emit(`l ${target} ${device} ${expression.property.name}`, expression.span);
+				return;
+			}
+			case "IndexExpression": {
+				const array = this.arraySymbol(expression.object);
+				if (!array?.location || array.location.kind !== "memory") return;
+				const address = this.otherRegister(target);
+				this.emitArrayAddress(expression.index, array, address);
+				this.emit(`get ${target} db ${address}`, expression.span);
 				return;
 			}
 			case "UnaryExpression":
@@ -392,6 +471,29 @@ class Generator {
 			this.store(symbol, "r14", expression.span);
 			return "r14";
 		}
+		if (expression.left.kind === "IndexExpression") {
+			const array = this.arraySymbol(expression.left.object);
+			if (!array?.location || array.location.kind !== "memory") return "r14";
+			if (expression.operator === "=") {
+				this.housing.needsStack = true;
+				this.emitInto(expression.right, "r14");
+				this.emit("push r14", expression.span);
+				this.emitArrayAddress(expression.left.index, array, "r15");
+				this.emit("pop r14", expression.span);
+			} else {
+				this.housing.needsStack = true;
+				this.emitArrayAddress(expression.left.index, array, "r14");
+				this.emit("push r14", expression.left.span);
+				this.emit("get r14 db r14", expression.left.span);
+				this.emit("push r14", expression.left.span);
+				this.emitInto(expression.right, "r14");
+				this.emit("pop r15", expression.span);
+				this.emit(`${binaryOpcodes[expression.operator[0]!]} r14 r15 r14`, expression.span);
+				this.emit("pop r15", expression.span);
+			}
+			this.emit("poke r15 r14", expression.span);
+			return "r14";
+		}
 		if (expression.left.kind === "MemberExpression") {
 			const shared = this.referenceSymbols.get(this.key(expression.left.property.span));
 			if (shared) {
@@ -442,6 +544,18 @@ class Generator {
 				this.store(symbol, "r14", expression.span);
 				return "r14";
 			}
+		}
+		if (expression.argument.kind === "IndexExpression") {
+			const array = this.arraySymbol(expression.argument.object);
+			if (!array?.location || array.location.kind !== "memory") return "r14";
+			this.housing.needsStack = true;
+			this.emitArrayAddress(expression.argument.index, array, "r14");
+			this.emit("push r14", expression.argument.span);
+			this.emit("get r14 db r14", expression.argument.span);
+			this.emit(`${opcode} r14 r14 1`, expression.span);
+			this.emit("pop r15", expression.span);
+			this.emit("poke r15 r14", expression.span);
+			return "r14";
 		}
 		if (expression.argument.kind === "MemberExpression") {
 			const shared = this.referenceSymbols.get(this.key(expression.argument.property.span));
@@ -524,6 +638,26 @@ class Generator {
 		this.lines.push({ text, span: sourceSpan });
 	}
 
+	private setValue(symbol: VariableSymbol, value: number, sourceSpan: SourceSpan): void {
+		if (symbol.location?.kind === "register") {
+			this.emit(`move ${symbol.location.register} ${value}`, sourceSpan);
+			return;
+		}
+		this.emit(`move r14 ${value}`, sourceSpan);
+		this.store(symbol, "r14", sourceSpan);
+	}
+
+	private arraySymbol(expression: Expression): VariableSymbol | undefined {
+		if (expression.kind !== "Identifier") return undefined;
+		const symbol = this.referenceSymbols.get(this.key(expression.span));
+		return symbol?.arrayLength !== undefined ? symbol : undefined;
+	}
+
+	private emitArrayAddress(index: Expression, array: VariableSymbol, target: string): void {
+		this.emitInto(index, target);
+		if (array.location?.kind === "memory") this.emit(`add ${target} ${target} ${array.location.address}`, index.span);
+	}
+
 	private load(symbol: VariableSymbol, target: string, sourceSpan: SourceSpan): void {
 		const location = symbol.location;
 		if (!location) return;
@@ -550,10 +684,16 @@ class Generator {
 	}
 
 	private memoryDevice(symbol: VariableSymbol): string | undefined {
+		let device: string | undefined;
 		if (symbol.housing !== this.housing) {
-			return this.housing.remotes.find((remote) => remote.target === symbol.housing)?.device;
+			device = this.housing.remotes.find((remote) => remote.target === symbol.housing)?.device;
+		} else {
+			device = symbol.location?.kind === "memory" ? symbol.location.device : undefined;
 		}
-		return symbol.location?.kind === "memory" ? symbol.location.device : undefined;
+		if (device && this.useAlias) {
+			return [...this.housing.aliases.values()].find((alias) => alias.target === device)?.name ?? device;
+		}
+		return device;
 	}
 
 	private device(expression: Expression): string | undefined {
@@ -565,7 +705,7 @@ class Generator {
 		const reference = this.referenceSymbols.get(this.key(expression.span));
 		if (reference?.location?.kind === "register") return reference.location.register;
 		const alias = this.housing.aliases.get(expression.name);
-		if (alias) return alias.target;
+		if (alias) return this.useAlias ? alias.name : alias.target;
 		this.diagnostics.push(error("ICX406", `Неизвестное устройство ${expression.name}`, expression.span, this.housing.name));
 		return undefined;
 	}
@@ -576,12 +716,48 @@ class Generator {
 		return CONSTANT_SET.has(name) ? name : undefined;
 	}
 
+	private hasDirective(housing: HousingUnit, feature: "alias" | "comment"): boolean {
+		return [...this.analysis.ast.body, ...housing.body].some(
+			(statement) => statement.kind === "UseStatement" && statement.feature === feature,
+		);
+	}
+
+	private emitGlobalComments(): void {
+		for (const statement of this.analysis.ast.body) {
+			if (statement.kind === "RawStatement" && !stripComment(statement.text).trim()) {
+				this.emit(statement.text, statement.span);
+			}
+		}
+	}
+
+	private connectionHeader(): GeneratedLine[] {
+		const connections = new Map<string, { names: Set<string>; span: SourceSpan }>();
+		const add = (pin: string, name: string, span: SourceSpan): void => {
+			const normalizedPin = pin.toLowerCase();
+			if (!/^(?:d[0-5]|db)$/.test(normalizedPin)) return;
+			const connection = connections.get(normalizedPin) ?? { names: new Set<string>(), span };
+			connection.names.add(name);
+			connections.set(normalizedPin, connection);
+		};
+		for (const alias of this.housing.aliases.values()) add(alias.target, alias.name, alias.span);
+		for (const remote of this.housing.remotes) add(remote.device, `${remote.target.name} (remote)`, remote.declaration.span);
+		for (const [pin, binding] of Object.entries(this.housing.environment?.devices ?? {})) {
+			add(pin, binding.name ?? binding.prefabName, this.housing.span);
+		}
+		if (!connections.size) return [];
+		const lines: GeneratedLine[] = [{ text: "# Device connections:", span: this.housing.span }];
+		for (const [pin, connection] of [...connections.entries()].sort(([left], [right]) => left.localeCompare(right, undefined, { numeric: true }))) {
+			lines.push({ text: `# ${pin}: ${[...connection.names].join(", ")}`, span: connection.span });
+		}
+		return lines;
+	}
+
 	private otherRegister(target: string): string {
 		return SCRATCH_REGISTERS.find((register) => register !== target) ?? (target === "r14" ? "r15" : "r14");
 	}
 
 	private isComplex(expression: Expression): boolean {
-		return ["BinaryExpression", "AssignmentExpression", "CallExpression", "UpdateExpression"].includes(expression.kind);
+		return ["BinaryExpression", "AssignmentExpression", "CallExpression", "UpdateExpression", "IndexExpression"].includes(expression.kind);
 	}
 
 	private label(prefix: string): string {
@@ -591,4 +767,19 @@ class Generator {
 	private key(sourceSpan: SourceSpan): string {
 		return `${sourceSpan.start}:${sourceSpan.end}`;
 	}
+}
+
+function stripComment(text: string): string {
+	let quote = "";
+	for (let i = 0; i < text.length; i++) {
+		const char = text[i]!;
+		if ((char === '"' || char === "'") && text[i - 1] !== "\\") quote = quote === char ? "" : quote || char;
+		if (char === "#" && !quote) return text.slice(0, i);
+	}
+	return text;
+}
+
+function commentText(text: string): string {
+	const code = stripComment(text);
+	return text.slice(code.length).trim();
 }

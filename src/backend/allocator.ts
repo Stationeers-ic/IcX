@@ -30,6 +30,16 @@ class Allocator {
 				}
 				symbol.location = { kind: "memory", address: address++, provider: housing };
 			}
+			for (const symbol of housing.variables.filter((candidate) => candidate.arrayLength !== undefined)) {
+				const length = symbol.arrayLength!;
+				if (address + length > this.options.stackSize) {
+					this.diagnostics.push(error("ICX301", `Недостаточно памяти для массива ${symbol.name}`, symbol.declaration.name.span, housing.name));
+					symbol.location = { kind: "memory", address: 0, provider: housing };
+					continue;
+				}
+				symbol.location = { kind: "memory", address, provider: housing };
+				address += length;
+			}
 			housing.localSlots = address;
 			housing.needsStack = address > 0;
 		}
@@ -105,7 +115,7 @@ class Allocator {
 						const register = variableRegisters.find((candidate) => !reserved.has(candidate) && !this.active.has(candidate));
 						if (register) {
 							symbol.location = { kind: "register", register };
-							if (symbol.references.length > 0) this.active.set(register, symbol);
+							if (symbol.references.length > 0 || symbol.internal) this.active.set(register, symbol);
 						}
 						break;
 					}
@@ -126,6 +136,13 @@ class Allocator {
 							this.walkNested(statement.body, bodyScope, walk);
 						}
 						break;
+					case "ForOfStatement": {
+						const bodyScope = this.analysis.bodyScopes.get(statement.body)!;
+						const symbols = this.analysis.forOfLoops.get(statement);
+						if (symbols) walk([symbols.index.declaration, symbols.item.declaration], bodyScope);
+						this.walkNested(statement.body, bodyScope, walk);
+						break;
+					}
 				}
 			}
 		};

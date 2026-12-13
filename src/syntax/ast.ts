@@ -2,6 +2,7 @@ import type { SourceSpan } from "../core/diagnostics";
 
 interface Node {
 	span: SourceSpan;
+	comment?: string;
 }
 
 export interface Program extends Node {
@@ -54,6 +55,14 @@ export interface ForStatement extends Node {
 	body: Statement[];
 }
 
+export interface ForOfStatement extends Node {
+	kind: "ForOfStatement";
+	item: Identifier;
+	array: Identifier;
+	reverse: boolean;
+	body: Statement[];
+}
+
 export interface BreakStatement extends Node {
 	kind: "BreakStatement";
 }
@@ -74,6 +83,11 @@ export interface RemoteStatement extends Node {
 	device: Expression;
 }
 
+export interface UseStatement extends Node {
+	kind: "UseStatement";
+	feature: "alias" | "comment";
+}
+
 export type Statement =
 	| BlockStatement
 	| VariableDeclaration
@@ -82,10 +96,12 @@ export type Statement =
 	| IfStatement
 	| WhileStatement
 	| ForStatement
+	| ForOfStatement
 	| BreakStatement
 	| ContinueStatement
 	| HousingStatement
-	| RemoteStatement;
+	| RemoteStatement
+	| UseStatement;
 
 export interface Identifier extends Node {
 	kind: "Identifier";
@@ -106,6 +122,11 @@ export interface StringLiteral extends Node {
 export interface BooleanLiteral extends Node {
 	kind: "BooleanLiteral";
 	value: boolean;
+}
+
+export interface ArrayLiteral extends Node {
+	kind: "ArrayLiteral";
+	elements: Expression[];
 }
 
 export interface UnaryExpression extends Node {
@@ -141,6 +162,12 @@ export interface MemberExpression extends Node {
 	property: Identifier;
 }
 
+export interface IndexExpression extends Node {
+	kind: "IndexExpression";
+	object: Expression;
+	index: Expression;
+}
+
 export interface CallExpression extends Node {
 	kind: "CallExpression";
 	callee: Expression;
@@ -152,9 +179,11 @@ export type Expression =
 	| NumberLiteral
 	| StringLiteral
 	| BooleanLiteral
+	| ArrayLiteral
 	| UnaryExpression
 	| UpdateExpression
 	| BinaryExpression
 	| AssignmentExpression
 	| MemberExpression
+	| IndexExpression
 	| CallExpression;

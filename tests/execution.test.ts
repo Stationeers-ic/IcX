@@ -91,9 +91,12 @@ var sum = a + b + c + d`;
 	});
 
 	test("чтение и запись свойств устройств", async () => {
-		const source = `var value = d0.Pressure * 10 + 2
-d1.Open()
-d1.On = value`;
+		const source = `use alias
+alias sensor d0
+alias vent d1
+var value = sensor.Pressure * 10 + 2
+vent.Open()
+vent.On = value`;
 		const result = await compile(source);
 		const network = new Network();
 		const housing = createHousing(result.outputs[0]!.code, network);

@@ -2,6 +2,7 @@ import { error, information, warning, type Diagnostic, type SourceSpan } from ".
 import { CONSTANT_SET, IC10_KEYWORDS, isDeviceName, isLogicName, isRegisterName, LOGIC_NAMES, MATH_FUNCTION_ARITY } from "../ic10-metadata";
 import type {
 	Expression,
+	ForOfStatement,
 	HousingStatement,
 	MemberExpression,
 	Program,
@@ -21,6 +22,8 @@ export interface VariableSymbol {
 	housing: HousingUnit;
 	shared?: boolean;
 	pin?: string;
+	arrayLength?: number;
+	internal?: boolean;
 	references: SymbolReference[];
 	location?: VariableLocation;
 }
@@ -80,6 +83,12 @@ export interface HousingUnit {
 	environment?: IcxHousingEnvironment;
 }
 
+export interface ForOfLoopSymbols {
+	item: VariableSymbol;
+	index: VariableSymbol;
+	array: VariableSymbol;
+}
+
 export interface AnalysisResult {
 	ast: Program;
 	diagnostics: Diagnostic[];
@@ -88,6 +97,7 @@ export interface AnalysisResult {
 	declarations: SymbolReference[];
 	bodyScopes: Map<Statement[], Scope>;
 	rawReferences: Map<RawStatement, SymbolReference[]>;
+	forOfLoops: Map<ForOfStatement, ForOfLoopSymbols>;
 	members: MemberExpression[];
 }
 
@@ -122,6 +132,7 @@ class Analyzer {
 	private readonly declarations: SymbolReference[] = [];
 	private readonly bodyScopes = new Map<Statement[], Scope>();
 	private readonly rawReferences = new Map<RawStatement, SymbolReference[]>();
+	private readonly forOfLoops = new Map<ForOfStatement, ForOfLoopSymbols>();
 	private readonly members: MemberExpression[] = [];
 	private readonly sharedMembers: PendingSharedMember[] = [];
 
@@ -138,7 +149,7 @@ class Analyzer {
 		const housingStatements = this.ast.body.filter((statement): statement is HousingStatement => statement.kind === "HousingStatement");
 		if (housingStatements.length) {
 			for (const statement of this.ast.body) {
-				if (statement.kind !== "HousingStatement" && statement.kind !== "RawStatement") {
+				if (statement.kind !== "HousingStatement" && statement.kind !== "RawStatement" && statement.kind !== "UseStatement") {
 					this.diagnostics.push(error("ICX201", "В multi-housing программе код должен находиться внутри housing", statement.span));
 				}
 			}
@@ -162,6 +173,7 @@ class Analyzer {
 			declarations: this.declarations,
 			bodyScopes: this.bodyScopes,
 			rawReferences: this.rawReferences,
+			forOfLoops: this.forOfLoops,
 			members: this.members,
 		};
 	}
@@ -200,6 +212,16 @@ class Analyzer {
 			}
 			switch (statement.kind) {
 				case "VariableDeclaration": {
+					const arrayLength = statement.initializer?.kind === "ArrayLiteral" ? statement.initializer.elements.length : undefined;
+					if (arrayLength === 0) {
+						this.diagnostics.push(error("ICX250", "Массив должен содержать хотя бы один элемент", statement.initializer!.span, context.housing.name));
+					}
+					if (arrayLength !== undefined && statement.pin) {
+						this.diagnostics.push(error("ICX251", "Массив размещается в памяти и не может закрепляться за регистром", statement.span, context.housing.name));
+					}
+					if (arrayLength !== undefined && statement.shared) {
+						this.diagnostics.push(error("ICX252", "shared var не поддерживает массивы", statement.span, context.housing.name));
+					}
 					if (statement.shared && (!context.housing.statement || context.scope !== context.housing.scope)) {
 						this.diagnostics.push(error("ICX245", "shared var допустим только на верхнем уровне явного housing", statement.span, context.housing.name));
 					}
@@ -224,12 +246,17 @@ class Analyzer {
 						housing: context.housing,
 						shared: statement.shared,
 						pin: statement.pin,
+						arrayLength,
 						references: [],
 					};
 					context.scope.symbols.set(symbol.name, symbol);
 					context.housing.variables.push(symbol);
 					this.declarations.push({ name: symbol.name, span: statement.name.span, symbol });
-					if (statement.initializer) this.walkExpression(statement.initializer, context, "read");
+					if (statement.initializer?.kind === "ArrayLiteral") {
+						for (const element of statement.initializer.elements) this.walkExpression(element, context, "read");
+					} else if (statement.initializer) {
+						this.walkExpression(statement.initializer, context, "read");
+					}
 					break;
 				}
 				case "RawStatement":
@@ -280,6 +307,61 @@ class Analyzer {
 					this.walkStatements(statement.body, inner);
 					break;
 				}
+				case "ForOfStatement": {
+					const array = this.resolveVariable(context.scope, statement.array.name);
+					if (array) {
+						this.addReference(array.name, statement.array.span, array);
+						if (array.arrayLength === undefined) {
+							this.diagnostics.push(error("ICX253", `${array.name} не является массивом`, statement.array.span, context.housing.name));
+						}
+					} else {
+						this.diagnostics.push(error("ICX206", `Неизвестное имя ${statement.array.name}`, statement.array.span, context.housing.name));
+					}
+					const scope = this.childScope(context.scope, statement.span);
+					this.bodyScopes.set(statement.body, scope);
+					if (scope.symbols.has(statement.item.name)) {
+						this.diagnostics.push(error("ICX203", `Переменная ${statement.item.name} уже объявлена в этой области`, statement.item.span, context.housing.name));
+					}
+					const shadowed = this.resolveVariable(context.scope, statement.item.name);
+					if (shadowed) {
+						this.diagnostics.push(information("ICX231", `Переменная ${statement.item.name} скрывает внешнее объявление`, statement.item.span, context.housing.name));
+					}
+					const itemDeclaration: VariableDeclaration = {
+						kind: "VariableDeclaration",
+						name: statement.item,
+						span: statement.item.span,
+					};
+					const item: VariableSymbol = {
+						kind: "variable",
+						name: statement.item.name,
+						declaration: itemDeclaration,
+						scope,
+						housing: context.housing,
+						references: [],
+					};
+					const indexName = `__icx_index_${statement.span.start}`;
+					const indexDeclaration: VariableDeclaration = {
+						kind: "VariableDeclaration",
+						name: { kind: "Identifier", name: indexName, span: statement.span },
+						span: statement.span,
+					};
+					const index: VariableSymbol = {
+						kind: "variable",
+						name: indexName,
+						declaration: indexDeclaration,
+						scope,
+						housing: context.housing,
+						internal: true,
+						references: [],
+					};
+					scope.symbols.set(item.name, item);
+					scope.symbols.set(index.name, index);
+					context.housing.variables.push(item, index);
+					this.declarations.push({ name: item.name, span: statement.item.span, symbol: item });
+					if (array?.arrayLength !== undefined) this.forOfLoops.set(statement, { item, index, array });
+					this.walkStatements(statement.body, { housing: context.housing, scope, loopDepth: context.loopDepth + 1 });
+					break;
+				}
 				case "BreakStatement":
 				case "ContinueStatement":
 					if (context.loopDepth === 0) {
@@ -287,6 +369,7 @@ class Analyzer {
 					}
 					break;
 				case "RemoteStatement":
+				case "UseStatement":
 					break;
 				case "HousingStatement":
 					this.diagnostics.push(error("ICX205", "Housing не может быть вложенным", statement.span, context.housing.name));
@@ -302,6 +385,9 @@ class Analyzer {
 				const symbol = this.resolveVariable(context.scope, expression.name);
 				if (symbol) {
 					this.addReference(expression.name, expression.span, symbol);
+					if (symbol.arrayLength !== undefined) {
+						this.diagnostics.push(error("ICX254", `Массив ${symbol.name} нельзя использовать как число; используйте индекс или .length`, expression.span, context.housing.name));
+					}
 					return;
 				}
 				const alias = context.housing.aliases.get(expression.name);
@@ -327,6 +413,18 @@ class Analyzer {
 				return;
 			}
 			case "MemberExpression": {
+				if (expression.object.kind === "Identifier") {
+					const array = this.resolveVariable(context.scope, expression.object.name);
+					if (array?.arrayLength !== undefined) {
+						this.addReference(array.name, expression.object.span, array);
+						if (expression.property.name !== "length") {
+							this.diagnostics.push(error("ICX254", `У массива ${array.name} доступны только [index] и .length`, expression.property.span, context.housing.name));
+						} else if (usage === "write" || usage === "call") {
+							this.diagnostics.push(error("ICX255", "Свойство массива .length доступно только для чтения", expression.property.span, context.housing.name));
+						}
+						return;
+					}
+				}
 				const fullName = expression.object.kind === "Identifier" ? `${expression.object.name}.${expression.property.name}` : "";
 				if (fullName && CONSTANT_SET.has(fullName)) return;
 				this.members.push(expression);
@@ -355,6 +453,30 @@ class Analyzer {
 					const binding = deviceBindingForName(context.housing, expression.object.name);
 					if (binding) this.validateDeviceProperty(expression, binding, usage === "call" ? "write" : usage, context.housing);
 				}
+				return;
+			}
+			case "IndexExpression": {
+				if (expression.object.kind === "Identifier") {
+					const array = this.resolveVariable(context.scope, expression.object.name);
+					if (array) {
+						this.addReference(array.name, expression.object.span, array);
+						if (array.arrayLength === undefined) {
+							this.diagnostics.push(error("ICX258", `${array.name} не является массивом`, expression.object.span, context.housing.name));
+						} else {
+							const index = constantIndex(expression.index);
+							if (index !== undefined && (!Number.isInteger(index) || index < 0 || index >= array.arrayLength)) {
+								this.diagnostics.push(error("ICX259", `Индекс ${index} вне границ массива ${array.name} [0..${array.arrayLength - 1}]`, expression.index.span, context.housing.name));
+							}
+						}
+					} else {
+						this.walkExpression(expression.object, context, "read");
+						this.diagnostics.push(error("ICX258", "Индексирование поддерживается только для массивов", expression.object.span, context.housing.name));
+					}
+				} else {
+					this.walkExpression(expression.object, context, "read");
+					this.diagnostics.push(error("ICX258", "Индексирование поддерживается только для переменных-массивов", expression.object.span, context.housing.name));
+				}
+				this.walkExpression(expression.index, context, "read");
 				return;
 			}
 			case "CallExpression": {
@@ -409,6 +531,10 @@ class Analyzer {
 				this.walkExpression(expression.left, context, "read");
 				this.walkExpression(expression.right, context, "read");
 				return;
+			case "ArrayLiteral":
+				this.diagnostics.push(error("ICX256", "Литерал массива допустим только при объявлении var", expression.span, context.housing.name));
+				for (const element of expression.elements) this.walkExpression(element, context, "read");
+				return;
 			case "NumberLiteral":
 			case "BooleanLiteral":
 				return;
@@ -423,8 +549,18 @@ class Analyzer {
 	private validateTarget(expression: Expression, context: WalkContext): void {
 		if (expression.kind === "Identifier") {
 			const symbol = this.resolveVariable(context.scope, expression.name);
-			if (symbol) this.addReference(expression.name, expression.span, symbol);
-			else this.diagnostics.push(error("ICX214", `Присваивание неизвестной переменной ${expression.name}`, expression.span, context.housing.name));
+			if (symbol) {
+				this.addReference(expression.name, expression.span, symbol);
+				if (symbol.arrayLength !== undefined) {
+					this.diagnostics.push(error("ICX257", "Нельзя присвоить значение всему массиву; укажите индекс", expression.span, context.housing.name));
+				}
+			} else {
+				this.diagnostics.push(error("ICX214", `Присваивание неизвестной переменной ${expression.name}`, expression.span, context.housing.name));
+			}
+			return;
+		}
+		if (expression.kind === "IndexExpression") {
+			this.walkExpression(expression, context, "write");
 			return;
 		}
 		if (expression.kind === "MemberExpression") {
@@ -602,7 +738,7 @@ class Analyzer {
 	private runStaticChecks(): void {
 		for (const housing of this.housings) {
 			for (const symbol of housing.variables) {
-				if (!symbol.shared && symbol.references.length === 0 && !symbol.name.startsWith("_")) {
+				if (!symbol.shared && !symbol.internal && symbol.references.length === 0 && !symbol.name.startsWith("_")) {
 					this.diagnostics.push(information("ICX230", `Переменная ${symbol.name} объявлена, но не используется`, symbol.declaration.name.span, housing.name));
 				}
 			}
@@ -666,6 +802,23 @@ export function closestProperty(name: string, candidates: string[]): string | un
 	return best && best.distance <= Math.max(2, Math.floor(name.length / 3)) ? best.name : undefined;
 }
 
+function constantIndex(expression: Expression): number | undefined {
+	if (expression.kind === "UnaryExpression" && expression.operator === "-" && expression.argument.kind === "NumberLiteral") {
+		const value = numericLiteral(expression.argument.raw);
+		return value === undefined ? undefined : -value;
+	}
+	if (expression.kind !== "NumberLiteral") return undefined;
+	return numericLiteral(expression.raw);
+}
+
+function numericLiteral(raw: string): number | undefined {
+	const normalized = raw.replaceAll("_", "");
+	if (normalized.startsWith("$")) return Number.parseInt(normalized.slice(1), 16);
+	if (normalized.startsWith("%")) return Number.parseInt(normalized.slice(1), 2);
+	const value = Number(normalized);
+	return Number.isNaN(value) ? undefined : value;
+}
+
 function editDistance(a: string, b: string): number {
 	const row = Array.from({ length: b.length + 1 }, (_, index) => index);
 	for (let i = 1; i <= a.length; i++) {
@@ -698,7 +851,7 @@ export function visibleVariablesAt(analysis: AnalysisResult, housing: HousingUni
 	const symbols = new Map<string, VariableSymbol>();
 	while (scope) {
 		for (const [name, symbol] of scope.symbols) {
-			if (!symbols.has(name) && symbol.declaration.span.start <= offset) symbols.set(name, symbol);
+			if (!symbol.internal && !symbols.has(name) && symbol.declaration.span.start <= offset) symbols.set(name, symbol);
 		}
 		scope = scope.parent;
 	}

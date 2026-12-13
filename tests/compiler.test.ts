@@ -4,7 +4,8 @@ import { parse } from "../src/syntax/parser";
 
 describe("IcX parser and golden output", () => {
 	test("смешанный пример компилируется без лишних строк", async () => {
-		const source = `var a =0
+		const source = `use alias
+var a =0
 alias furnace d0
 
 if true 
@@ -57,5 +58,65 @@ for var i = 0; i < 2; i++ {
 	test("незакрытый блок даёт исходную диагностику", () => {
 		const parsed = parse("while true\n var a = 1");
 		expect(parsed.diagnostics.some((diagnostic) => diagnostic.code === "ICX002")).toBeTrue();
+	});
+
+	test("без директив заменяет alias пином и удаляет комментарии", async () => {
+		const source = `alias furnace d0
+# controller
+var temperature = furnace.Temperature # read
+l r1 furnace Temperature
+furnace.On = true`;
+		const result = await compile(source);
+		expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);
+		expect(result.outputs[0]?.code).toBe(`l r0 d0 Temperature
+l r1 d0 Temperature
+move r14 1
+s d0 On r14`);
+	});
+
+	test("use alias сохраняет alias без добавления комментариев", async () => {
+		const source = `use alias
+alias furnace d0 # furnace pin
+var temperature = furnace.Temperature`;
+		const result = await compile(source);
+		expect(result.outputs[0]?.code).toBe("alias furnace d0\nl r0 furnace Temperature");
+	});
+
+	test("use comment добавляет подключения и переносит комментарии", async () => {
+		const source = `use alias
+use comment
+# Main controller
+alias furnace d0 # Furnace pin
+var temperature = furnace.Temperature # Read temperature
+furnace.On = true`;
+		const result = await compile(source);
+		expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);
+		expect(result.outputs[0]?.code).toBe(`# Device connections:
+# d0: furnace
+# Main controller
+alias furnace d0 # Furnace pin
+l r0 furnace Temperature # Read temperature
+move r14 1
+s furnace On r14`);
+	});
+
+	test("use alias применяется к remote-подключению", async () => {
+		const source = `use alias
+housing Main {
+ alias storage d5
+ remote Storage via storage
+ var received = Storage.value
+}
+housing Storage {
+ shared var value = 1
+}`;
+		const result = await compile(source);
+		expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);
+		expect(result.outputs[0]?.code).toContain("get r0 storage 0");
+	});
+
+	test("неизвестная use-директива даёт отдельную диагностику", () => {
+		const parsed = parse("use labels");
+		expect(parsed.diagnostics.some((diagnostic) => diagnostic.code === "ICX007")).toBeTrue();
 	});
 });
