@@ -10,6 +10,7 @@
 - Update `version` in `package.json` according to Semantic Versioning and keep the LSP `serverInfo.version` in `src/lsp/server.ts` synchronized.
 - Add a dated entry for the same version at the top of `CHANGELOG.md`, grouped under `Added`, `Changed`, and `Fixed` as applicable. Include all user-visible changes since the previous release.
 - When updating `@stationeers-ic/ic10`, first confirm that the requested version is published, then run `bun install` to refresh `bun.lock`.
-- Commit source, tests, documentation, package metadata, changelog, and lockfile changes together, then push `main`.
-- The package is private and currently has no automated release workflow. A Git push does not publish it; downstream `vscode-ic10` consumes the local `link:../IcX` dependency and bundles it during its own build.
-- After pushing IcX, update and test `vscode-ic10` so the extension includes the new compiler and language-server behavior.
+- Verify the publishable artifact with `npm pack --dry-run`; it must contain the compiled JavaScript, CLI/LSP entry points, source maps, and TypeScript declarations under `dist/`.
+- Commit source, tests, documentation, package metadata, changelog, workflow, and lockfile changes together, then push `main`.
+- `CI and Release` runs tests and the build on every matching push. For a version without an existing `v<version>` tag, it publishes `@stationeers-ic/icx` to npm using `NPM_TOKEN` and creates a GitHub release. Bump the version before each release; an already-tagged version is skipped.
+- After the npm version becomes available, update the aliased `icx` dependency in `vscode-ic10`, refresh both lockfiles, and run the extension's full build.

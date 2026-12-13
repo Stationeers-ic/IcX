@@ -11,19 +11,26 @@ IcX — высокоуровневый язык для Stationeers IC10. Он д
 
 ## Установка и команды
 
+Установка опубликованного пакета:
+
 ```bash
-bun install
-bun run typecheck
-bun test
-bun run build
+npm install @stationeers-ic/icx
 ```
 
 Компиляция одного файла:
 
 ```bash
+npx icx compile program.icx --out-dir ic10-out
+```
+
+Для разработки:
+
+```bash
+bun install
+bun run typecheck
+bun test
+bun run build
 bun run compile -- program.icx --out-dir ic10-out
-# или после build:
-bun dist/cli.js compile program.icx --out-dir ic10-out
 ```
 
 Для каждого housing создаётся `<имя>.ic10`. `manifest.json` содержит список выходов и отображение строк IC10 обратно в позиции IcX. Опция `--housing Main` выбирает один выход, `--no-validate` отключает финальную sandbox-проверку IC10, а `--lang en` или `--lang ru` выбирает язык диагностики.

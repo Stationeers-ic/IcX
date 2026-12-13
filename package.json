@@ -1,12 +1,22 @@
 {
   "name": "@stationeers-ic/icx",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "IcX to IC10 compiler and language server",
-  "module": "src/index.ts",
+  "module": "./dist/index.js",
   "main": "./dist/index.js",
-  "types": "./src/index.ts",
+  "types": "./dist/index.d.ts",
   "type": "module",
-  "private": true,
+  "publishConfig": {
+    "access": "public"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
   "bin": {
     "icx": "./dist/cli.js",
     "icx-lsp": "./dist/lsp/server.js"
@@ -17,7 +27,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "bun test",
-    "build": "bun run typecheck && bun build src/index.ts src/cli.ts src/lsp/server.ts --outdir dist --target node --format esm --sourcemap",
+    "build": "bun run typecheck && bun build src/index.ts src/cli.ts src/lsp/server.ts --outdir dist --target node --format esm --sourcemap && tsc -p tsconfig.build.json",
+    "prepack": "bun test && bun run build",
     "compile": "bun src/cli.ts compile",
     "lsp": "bun src/lsp/server.ts --stdio"
   },

@@ -11,19 +11,26 @@ The package includes:
 
 ## Installation and commands
 
+Install the published package:
+
 ```bash
-bun install
-bun run typecheck
-bun test
-bun run build
+npm install @stationeers-ic/icx
 ```
 
 Compile a single file:
 
 ```bash
+npx icx compile program.icx --out-dir ic10-out
+```
+
+For development:
+
+```bash
+bun install
+bun run typecheck
+bun test
+bun run build
 bun run compile -- program.icx --out-dir ic10-out
-# or after building:
-bun dist/cli.js compile program.icx --out-dir ic10-out
 ```
 
 A `<name>.ic10` file is generated for each housing. A single-file program without explicit `housing` blocks uses its source basename: `simplified_filtration.icx` produces `simplified_filtration.ic10`. `manifest.json` contains the list of outputs and a mapping from IC10 lines back to IcX positions. The `--housing Main` option selects a single output, `--no-validate` disables the final IC10 sandbox check, and `--lang en` or `--lang ru` selects the diagnostic language.

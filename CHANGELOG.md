@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.2] - 2026-12-13
+
+### Added
+
+- Public npm package entry points and TypeScript declarations
+- Automated tests, npm publication, and GitHub releases through GitHub Actions
+- Public raw IC10 completion and hover exports for editor integrations
+
+### Fixed
+
+- The published CLI now uses a Node.js shebang and the package loads compiler and language-server code from `dist`
+
 ## [0.1.1] - 2026-12-13
 
 ### Added

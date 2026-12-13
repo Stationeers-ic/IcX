@@ -28,4 +28,13 @@ export type { RegisterLocation, MemoryLocation, VariableLocation } from "./backe
 export { findReferenceAt, visibleVariablesAt } from "./analysis/analyzer";
 export { parse } from "./syntax/parser";
 export { formatIcx, type IcxFormatOptions } from "./formatting/formatter";
+export {
+	buildInstructionMarkdown,
+	normalizeIc10Locale,
+	rawIc10Completions,
+	rawIc10Hover,
+	type Ic10Locale,
+	type RawIc10Analysis,
+	type RawIc10Document,
+} from "./lsp/ic10-shared";
 export * from "./syntax/ast";
