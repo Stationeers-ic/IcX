@@ -50,6 +50,8 @@ const keywords = [
   "use",
   "alias",
   "comment",
+  "defines",
+  "const",
   "var",
   "shared",
   "in",
@@ -86,6 +88,8 @@ const providerText = {
     read: "Read",
     write: "Write",
     writesOne: "writes 1",
+    consoleDescription: "Prints values to the VS Code Debug Console.",
+    consoleNoCodegen: "Generates no IC10 instructions. Arrays are formatted as lists and shared values include their housing.",
   },
   ru: {
     arrayLength: "Количество элементов",
@@ -99,6 +103,8 @@ const providerText = {
     read: "Чтение",
     write: "Запись",
     writesOne: "записывает 1",
+    consoleDescription: "Выводит значения в Debug Console VS Code.",
+    consoleNoCodegen: "Не создаёт инструкций IC10. Массивы выводятся списком, а shared-значения отмечаются housing.",
   },
 } as const;
 const tokenTypes = [
@@ -161,6 +167,17 @@ export function completions(
     /([A-Za-z_][A-Za-z0-9_]*|d[0-5]|db)\.[A-Za-z0-9_]*$/,
   );
   if (memberMatch) {
+    if (memberMatch[1] === "console") {
+      return ["log", "warn", "error"].map((method) => ({
+        label: method,
+        kind: CompletionItemKind.Method,
+        detail: `console.${method}(...values)`,
+        documentation: {
+          kind: MarkupKind.Markdown,
+          value: `${providerText[locale].consoleDescription}\n\n${providerText[locale].consoleNoCodegen}`,
+        },
+      }));
+    }
     const array = housing
       ? visibleVariablesAt(result.analysis, housing, offset).find(
           (symbol) =>
@@ -224,6 +241,15 @@ export function completions(
       kind: CompletionItemKind.Keyword,
     })),
   ];
+  items.push({
+    label: "console",
+    kind: CompletionItemKind.Module,
+    detail: "console.log / console.warn / console.error",
+    documentation: {
+      kind: MarkupKind.Markdown,
+      value: providerText[locale].consoleDescription,
+    },
+  });
   for (const name of CONSTANT_NAMES) {
     items.push({
       label: name,
@@ -250,6 +276,14 @@ export function completions(
           value: `\`\`\`icx\n${functionSignature(symbol)}\n\`\`\``,
         },
         sortText: `0_${symbol.name}`,
+      });
+    }
+    for (const define of new Map([...result.analysis.globalDefines, ...housing.defines]).values()) {
+      items.push({
+        label: define.name,
+        kind: CompletionItemKind.Constant,
+        detail: define.value,
+        sortText: `0_${define.name}`,
       });
     }
     for (const alias of housing.aliases.values()) {
@@ -279,6 +313,21 @@ export function hover(
       rawIc10Analysis(document, result.analysis, housing),
       locale,
     );
+  }
+  const consoleMethod = /console\.(log|warn|error)\s*\(/.exec(line);
+  if (consoleMethod) {
+    const start = consoleMethod.index;
+    const end = start + consoleMethod[0].length - 1;
+    if (position.character >= start && position.character <= end) {
+      const method = consoleMethod[1]!;
+      return {
+        contents: {
+          kind: MarkupKind.Markdown,
+          value: `### console.${method}(...values)\n\n${providerText[locale].consoleDescription}\n\n${providerText[locale].consoleNoCodegen}`,
+        },
+        range: Range.create(position.line, start, position.line, end),
+      };
+    }
   }
   const member = housing
     ? result.analysis.members.find(
@@ -403,6 +452,18 @@ export function documentSymbols(
   result: CompileResult,
 ): DocumentSymbol[] {
   const symbols: DocumentSymbol[] = [];
+  for (const define of result.analysis.globalDefines.values()) {
+    symbols.push(
+      symbol(
+        define.name,
+        SymbolKind.Constant,
+        document,
+        define.declaration?.span ?? define.span,
+        define.span,
+        define.value,
+      ),
+    );
+  }
   for (const housing of result.analysis.housings) {
     const children: DocumentSymbol[] = [];
     for (const variable of housing.variables) {
@@ -525,8 +586,10 @@ export function semanticTokens(
           if (reference.symbol.declaration.name.span.start === offset) modifier = 1;
         } else if (reference?.symbol.kind === "alias")
           type = tokenTypes.indexOf("type");
-        else if (reference?.symbol.kind === "define")
+        else if (reference?.symbol.kind === "define") {
           type = tokenTypes.indexOf("number");
+          if (reference.symbol.declaration?.name.span.start === offset) modifier = 1;
+        }
         else if (before.endsWith(".")) {
           type = tokenTypes.indexOf("property");
           modifier = propertyTokenModifiers(result, offset);
@@ -682,7 +745,7 @@ function rawIc10Analysis(
     ]),
   );
   const defines = Object.fromEntries(
-    [...(housing?.defines.values() ?? [])].map((symbol) => [
+    [...analysis.globalDefines.values(), ...(housing?.defines.values() ?? [])].map((symbol) => [
       symbol.name,
       symbol.value,
     ]),

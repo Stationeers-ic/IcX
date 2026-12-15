@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.4] - 2026-12-15
+
+### Added
+
+- User-defined functions with parameters, return values, local variables, nested calls, and recursion diagnostics
+- Compile-time `const` declarations, including global constants, constant expressions, and optional IC10 `define` output through `use defines`
+- Debug console events for `console.log`, `console.warn`, and `console.error`, stored in compilation manifests without generating IC10 instructions
+- Constant and console completion, hover, symbols, semantic tokens, diagnostics, and English/Russian documentation
+
+### Changed
+
+- The formatter groups top-level `use`, `const`, and `var` declarations while preserving declaration order and attached comments
+- Updated `@stationeers-ic/ic10` to 0.3.13
+
 ## [0.1.3] - 2026-12-13
 
 ### Fixed

@@ -23,6 +23,12 @@ export interface VariableDeclaration extends Node {
 	initializer?: Expression;
 }
 
+export interface ConstDeclaration extends Node {
+	kind: "ConstDeclaration";
+	name: Identifier;
+	initializer: Expression;
+}
+
 export interface RawStatement extends Node {
 	kind: "RawStatement";
 	text: string;
@@ -97,12 +103,13 @@ export interface RemoteStatement extends Node {
 
 export interface UseStatement extends Node {
 	kind: "UseStatement";
-	feature: "alias" | "comment";
+	feature: "alias" | "comment" | "defines";
 }
 
 export type Statement =
 	| BlockStatement
 	| VariableDeclaration
+	| ConstDeclaration
 	| RawStatement
 	| ExpressionStatement
 	| IfStatement

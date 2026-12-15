@@ -1,6 +1,8 @@
 import { error, information, warning, type Diagnostic, type SourceSpan } from "../core/diagnostics";
+import { evaluateConstExpression, formatConstNumber } from "../core/const-eval";
 import { CONSTANT_SET, IC10_KEYWORDS, isDeviceName, isLogicName, isRegisterName, LOGIC_NAMES, MATH_FUNCTION_ARITY } from "../ic10-metadata";
 import type {
+	ConstDeclaration,
 	Expression,
 	ForOfStatement,
 	FunctionDeclaration,
@@ -55,8 +57,10 @@ export interface DefineSymbol {
 	kind: "define";
 	name: string;
 	value: string;
+	numericValue?: number;
+	declaration?: ConstDeclaration;
 	span: SourceSpan;
-	housing: HousingUnit;
+	housing?: HousingUnit;
 	references: SymbolReference[];
 }
 
@@ -108,6 +112,7 @@ export interface AnalysisResult {
 	ast: Program;
 	diagnostics: Diagnostic[];
 	housings: HousingUnit[];
+	globalDefines: Map<string, DefineSymbol>;
 	references: SymbolReference[];
 	declarations: SymbolReference[];
 	bodyScopes: Map<Statement[], Scope>;
@@ -123,7 +128,7 @@ interface WalkContext {
 	function?: FunctionSymbol;
 }
 
-type ExpressionUsage = "read" | "statement" | "write" | "call";
+type ExpressionUsage = "read" | "statement" | "write" | "call" | "console";
 
 interface PendingSharedMember {
 	expression: MemberExpression;
@@ -144,6 +149,7 @@ export function analyzeAst(
 class Analyzer {
 	private readonly diagnostics: Diagnostic[];
 	private readonly housings: HousingUnit[] = [];
+	private readonly globalDefines = new Map<string, DefineSymbol>();
 	private readonly references: SymbolReference[] = [];
 	private readonly declarations: SymbolReference[] = [];
 	private readonly bodyScopes = new Map<Statement[], Scope>();
@@ -165,11 +171,12 @@ class Analyzer {
 		const housingStatements = this.ast.body.filter((statement): statement is HousingStatement => statement.kind === "HousingStatement");
 		if (housingStatements.length) {
 			for (const statement of this.ast.body) {
-				if (statement.kind !== "HousingStatement" && statement.kind !== "RawStatement" && statement.kind !== "UseStatement") {
+				if (statement.kind !== "HousingStatement" && statement.kind !== "RawStatement" && statement.kind !== "UseStatement" && statement.kind !== "ConstDeclaration") {
 					this.diagnostics.push(error("ICX201", "В multi-housing программе код должен находиться внутри housing", statement.span));
 				}
 			}
 			for (const statement of housingStatements) this.createHousing(statement);
+			this.declareGlobalConstants();
 		} else {
 			this.createHousing(undefined, this.ast.body, this.ast.span);
 		}
@@ -190,6 +197,7 @@ class Analyzer {
 			ast: this.ast,
 			diagnostics: this.diagnostics,
 			housings: this.housings,
+			globalDefines: this.globalDefines,
 			references: this.references,
 			declarations: this.declarations,
 			bodyScopes: this.bodyScopes,
@@ -197,6 +205,36 @@ class Analyzer {
 			forOfLoops: this.forOfLoops,
 			members: this.members,
 		};
+	}
+
+	private declareGlobalConstants(): void {
+		const housing = this.housings[0];
+		if (!housing) return;
+		const context: WalkContext = { housing, scope: housing.scope, loopDepth: 0 };
+		for (const statement of this.ast.body) {
+			if (statement.kind !== "ConstDeclaration") continue;
+			if (this.globalDefines.has(statement.name.name)) {
+				this.diagnostics.push(error("ICX216", `Имя ${statement.name.name} уже объявлено`, statement.name.span));
+			}
+			this.walkExpression(statement.initializer, context, "read");
+			try {
+				const numericValue = evaluateConstExpression(statement.initializer, this.globalDefines);
+				const symbol: DefineSymbol = {
+					kind: "define",
+					name: statement.name.name,
+					value: formatConstNumber(numericValue),
+					numericValue,
+					declaration: statement,
+					span: statement.name.span,
+					references: [],
+				};
+				this.globalDefines.set(symbol.name, symbol);
+				this.declarations.push({ name: symbol.name, span: symbol.span, symbol });
+			} catch (cause) {
+				const message = cause instanceof Error ? cause.message : String(cause);
+				this.diagnostics.push(error("ICX267", `Некорректное константное выражение: ${message}`, statement.initializer.span));
+			}
+		}
 	}
 
 	private createHousing(statement?: HousingStatement, body: Statement[] = statement?.body ?? [], sourceSpan: SourceSpan = statement?.span ?? this.ast.span): void {
@@ -284,6 +322,34 @@ class Analyzer {
 				reportedUnreachable = true;
 			}
 			switch (statement.kind) {
+				case "ConstDeclaration": {
+					if (context.scope !== context.housing.scope) {
+						this.diagnostics.push(error("ICX266", "const может быть объявлен только на верхнем уровне housing", statement.span, context.housing.name));
+					}
+					if (context.housing.defines.has(statement.name.name) || context.housing.aliases.has(statement.name.name) || context.housing.functions.has(statement.name.name)) {
+						this.diagnostics.push(error("ICX216", `Имя ${statement.name.name} уже объявлено`, statement.name.span, context.housing.name));
+					}
+					this.walkExpression(statement.initializer, context, "read");
+					try {
+						const numericValue = evaluateConstExpression(statement.initializer, new Map([...this.globalDefines, ...context.housing.defines]));
+						const symbol: DefineSymbol = {
+							kind: "define",
+							name: statement.name.name,
+							value: formatConstNumber(numericValue),
+							numericValue,
+							declaration: statement,
+							span: statement.name.span,
+							housing: context.housing,
+							references: [],
+						};
+						context.housing.defines.set(symbol.name, symbol);
+						this.declarations.push({ name: symbol.name, span: symbol.span, symbol });
+					} catch (cause) {
+						const message = cause instanceof Error ? cause.message : String(cause);
+						this.diagnostics.push(error("ICX267", `Некорректное константное выражение: ${message}`, statement.initializer.span, context.housing.name));
+					}
+					break;
+				}
 				case "VariableDeclaration": {
 					const arrayLength = statement.initializer?.kind === "ArrayLiteral" ? statement.initializer.elements.length : undefined;
 					if (arrayLength === 0) {
@@ -305,7 +371,7 @@ class Analyzer {
 					if (existing) {
 						this.diagnostics.push(error("ICX203", `Переменная ${statement.name.name} уже объявлена в этой области`, statement.name.span, context.housing.name));
 					}
-					if (context.scope === context.housing.scope && context.housing.functions.has(statement.name.name)) {
+					if (context.scope === context.housing.scope && (context.housing.functions.has(statement.name.name) || context.housing.defines.has(statement.name.name) || context.housing.aliases.has(statement.name.name))) {
 						this.diagnostics.push(error("ICX216", `Имя ${statement.name.name} уже объявлено`, statement.name.span, context.housing.name));
 					}
 					if (context.scope.parent) {
@@ -477,7 +543,7 @@ class Analyzer {
 				const symbol = this.resolveVariable(context.scope, expression.name);
 				if (symbol) {
 					this.addReference(expression.name, expression.span, symbol);
-					if (symbol.arrayLength !== undefined) {
+					if (symbol.arrayLength !== undefined && usage !== "console") {
 						this.diagnostics.push(error("ICX254", `Массив ${symbol.name} нельзя использовать как число; используйте индекс или .length`, expression.span, context.housing.name));
 					}
 					return;
@@ -490,7 +556,7 @@ class Analyzer {
 					}
 					return;
 				}
-				const define = context.housing.defines.get(expression.name);
+				const define = context.housing.defines.get(expression.name) ?? this.globalDefines.get(expression.name);
 				if (define) {
 					this.addReference(expression.name, expression.span, define);
 					return;
@@ -543,7 +609,7 @@ class Analyzer {
 				}
 				if (expression.object.kind === "Identifier") {
 					const binding = deviceBindingForName(context.housing, expression.object.name);
-					if (binding) this.validateDeviceProperty(expression, binding, usage === "call" ? "write" : usage, context.housing);
+					if (binding) this.validateDeviceProperty(expression, binding, usage === "call" ? "write" : usage === "console" ? "read" : usage, context.housing);
 				}
 				return;
 			}
@@ -600,6 +666,20 @@ class Analyzer {
 					return;
 				}
 				if (expression.callee.kind === "MemberExpression") {
+					const callee = expression.callee;
+					if (callee.object.kind === "Identifier" && callee.object.name === "console") {
+						if (!["log", "warn", "error"].includes(callee.property.name)) {
+							this.diagnostics.push(error("ICX264", `Неизвестный метод console.${callee.property.name}; используйте log, warn или error`, callee.property.span, context.housing.name));
+						}
+						if (usage !== "statement") {
+							this.diagnostics.push(error("ICX263", "console.log, console.warn и console.error допустимы только как отдельные инструкции", expression.span, context.housing.name));
+						}
+						for (const argument of expression.arguments) {
+							this.walkExpression(argument, context, "console");
+							this.validateConsoleArgument(argument, context);
+						}
+						return;
+					}
 					this.walkExpression(expression.callee, context, "call");
 					if (expression.arguments.length > 1) {
 						this.diagnostics.push(error("ICX211", "Команда устройства принимает не более одного аргумента", expression.span, context.housing.name));
@@ -634,8 +714,10 @@ class Analyzer {
 				this.walkExpression(expression.right, context, "read");
 				return;
 			case "ArrayLiteral":
-				this.diagnostics.push(error("ICX256", "Литерал массива допустим только при объявлении var", expression.span, context.housing.name));
-				for (const element of expression.elements) this.walkExpression(element, context, "read");
+				if (usage !== "console") {
+					this.diagnostics.push(error("ICX256", "Литерал массива допустим только при объявлении var", expression.span, context.housing.name));
+				}
+				for (const element of expression.elements) this.walkExpression(element, context, usage === "console" ? "console" : "read");
 				return;
 			case "NumberLiteral":
 			case "BooleanLiteral":
@@ -644,6 +726,44 @@ class Analyzer {
 				if (usage === "read") {
 					this.diagnostics.push(error("ICX239", "Строковый литерал допустим только в HASH() или STR()", expression.span, context.housing.name));
 				}
+				return;
+		}
+	}
+
+	private validateConsoleArgument(expression: Expression, context: WalkContext): void {
+		switch (expression.kind) {
+			case "AssignmentExpression":
+			case "UpdateExpression":
+				this.diagnostics.push(error("ICX265", "Аргументы console должны быть read-only выражениями", expression.span, context.housing.name));
+				return;
+			case "CallExpression": {
+				const allowed = expression.callee.kind === "Identifier" &&
+					(MATH_FUNCTION_ARITY[expression.callee.name] !== undefined || expression.callee.name === "HASH" || expression.callee.name === "STR");
+				if (!allowed) {
+					this.diagnostics.push(error("ICX265", "Аргументы console должны быть read-only выражениями", expression.span, context.housing.name));
+					return;
+				}
+				for (const argument of expression.arguments) this.validateConsoleArgument(argument, context);
+				return;
+			}
+			case "UnaryExpression":
+				this.validateConsoleArgument(expression.argument, context);
+				return;
+			case "BinaryExpression":
+				this.validateConsoleArgument(expression.left, context);
+				this.validateConsoleArgument(expression.right, context);
+				return;
+			case "ArrayLiteral":
+				for (const element of expression.elements) this.validateConsoleArgument(element, context);
+				return;
+			case "IndexExpression":
+				this.validateConsoleArgument(expression.object, context);
+				this.validateConsoleArgument(expression.index, context);
+				return;
+			case "MemberExpression":
+				if (expression.object.kind !== "Identifier") this.validateConsoleArgument(expression.object, context);
+				return;
+			default:
 				return;
 		}
 	}
@@ -718,7 +838,7 @@ class Analyzer {
 			if (name.toLowerCase() === opcode) continue;
 			if (opcode === "alias" && name === parts[1]) continue;
 			if (opcode === "define" && name === parts[1]) continue;
-			const symbol = this.resolveVariable(context.scope, name) ?? context.housing.aliases.get(name) ?? context.housing.defines.get(name);
+			const symbol = this.resolveVariable(context.scope, name) ?? context.housing.aliases.get(name) ?? context.housing.defines.get(name) ?? this.globalDefines.get(name);
 			if (!symbol) continue;
 			const reference = this.addReference(name, { start: statement.span.start + match.index, end: statement.span.start + match.index + name.length }, symbol, statement);
 			references.push(reference);

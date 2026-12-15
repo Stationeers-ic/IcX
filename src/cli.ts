@@ -57,6 +57,7 @@ async function main(): Promise<void> {
       name: output.name,
       file: output.fileName,
       sourceMap: output.sourceMap,
+      consoleEvents: output.consoleEvents,
     })),
   };
   for (const output of selected) {

@@ -1,6 +1,7 @@
 import { error, type Diagnostic, type SourceSpan } from "../core/diagnostics";
 import { INSTRUCTION_SET } from "../ic10-metadata";
 import type {
+	ConstDeclaration,
 	Expression,
 	ForOfStatement,
 	ForStatement,
@@ -173,6 +174,11 @@ class Parser {
 				this.index++;
 				continue;
 			}
+			if (/^const\b/.test(code)) {
+				statements.push(this.parseConst(line));
+				this.index++;
+				continue;
+			}
 			if (/^(?:shared\s+)?var\b/.test(code)) {
 				statements.push({ ...this.parseVariableLine(line), comment: line.comment });
 				this.index++;
@@ -185,12 +191,38 @@ class Parser {
 		return statements;
 	}
 
+	private parseConst(line: SourceLine): ConstDeclaration {
+		const text = line.code.trim();
+		const start = line.codeStart + line.code.indexOf(text);
+		const match = text.match(/^const\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([\s\S]+)$/);
+		if (!match) {
+			this.diagnostics.push(error("ICX010", "Ожидается const name = constantExpression", { start, end: start + text.length }));
+			return {
+				kind: "ConstDeclaration",
+				name: { kind: "Identifier", name: `invalid_${start}`, span: { start, end: start + text.length } },
+				initializer: { kind: "NumberLiteral", raw: "0", span: { start, end: start + text.length } },
+				comment: line.comment,
+				span: { start, end: start + text.length },
+			};
+		}
+		const nameStart = start + text.indexOf(match[1]!, 5);
+		const initializerText = match[2]!.trim();
+		const initializerStart = start + text.lastIndexOf(initializerText);
+		return {
+			kind: "ConstDeclaration",
+			name: { kind: "Identifier", name: match[1]!, span: { start: nameStart, end: nameStart + match[1]!.length } },
+			initializer: this.parseExpressionText(initializerText, initializerStart)!,
+			comment: line.comment,
+			span: { start, end: start + text.length },
+		};
+	}
+
 	private parseUse(line: SourceLine): UseStatement {
-		const match = line.code.trim().match(/^use\s+(alias|comment)$/);
-		if (!match) this.diagnostics.push(error("ICX007", "Ожидается use alias или use comment", this.lineSpan(line)));
+		const match = line.code.trim().match(/^use\s+(alias|comment|defines)$/);
+		if (!match) this.diagnostics.push(error("ICX007", "Ожидается use alias, use comment или use defines", this.lineSpan(line)));
 		return {
 			kind: "UseStatement",
-			feature: match?.[1] === "alias" ? "alias" : "comment",
+			feature: match?.[1] === "defines" ? "defines" : match?.[1] === "comment" ? "comment" : "alias",
 			comment: line.comment,
 			span: this.lineSpan(line),
 		};

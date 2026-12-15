@@ -100,8 +100,8 @@ fixed(
 fixed(
   "ICX007",
   "parser.useSyntax",
-  "Expected use alias or use comment",
-  "Ожидается use alias или use comment",
+  "Expected use alias, use comment, or use defines",
+  "Ожидается use alias, use comment или use defines",
 );
 fixed(
   "ICX008",
@@ -115,6 +115,12 @@ dynamic(
   "Invalid function parameter: {parameter}",
   "Некорректный параметр функции: {parameter}",
   "Некорректный параметр функции: (?<parameter>.*)",
+);
+fixed(
+  "ICX010",
+  "parser.constSyntax",
+  "Expected const name = constantExpression",
+  "Ожидается const name = constantExpression",
 );
 dynamic(
   "ICX101",
@@ -530,6 +536,38 @@ dynamic(
   "Recursive call {caller} → {callee} is not supported",
   "Рекурсивный вызов {caller} → {callee} не поддерживается",
   "Рекурсивный вызов (?<caller>.*) → (?<callee>.*) не поддерживается",
+);
+fixed(
+  "ICX263",
+  "analysis.consoleStatement",
+  "console.log, console.warn, and console.error are valid only as standalone statements",
+  "console.log, console.warn и console.error допустимы только как отдельные инструкции",
+);
+dynamic(
+  "ICX264",
+  "analysis.consoleMethod",
+  "Unknown console.{method} method; use log, warn, or error",
+  "Неизвестный метод console.{method}; используйте log, warn или error",
+  "Неизвестный метод console.(?<method>.*); используйте log, warn или error",
+);
+fixed(
+  "ICX265",
+  "analysis.consoleReadonly",
+  "Console arguments must be read-only expressions",
+  "Аргументы console должны быть read-only выражениями",
+);
+fixed(
+  "ICX266",
+  "analysis.constPlacement",
+  "const can be declared only at the top level of a housing",
+  "const может быть объявлен только на верхнем уровне housing",
+);
+dynamic(
+  "ICX267",
+  "analysis.constExpression",
+  "Invalid constant expression: {message}",
+  "Некорректное константное выражение: {message}",
+  "Некорректное константное выражение: (?<message>.*)",
 );
 
 fixed(

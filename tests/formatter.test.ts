@@ -67,6 +67,61 @@ endif`);
 		expect(formatIcx(source, { insertSpaces: false })).toBe('if true {\r\n\tvar value = HASH("A B")\r\n}');
 	});
 
+	test("переносит use, константы и переменные наверх без сортировки объявлений", () => {
+		const source = `var first=1
+
+
+# factor comment
+const factor=2
+use defines
+var second=3
+use alias
+const alpha=4
+use comment
+func value() {
+ return first+second
+}`;
+		const formatted = `use alias
+use comment
+use defines
+# factor comment
+const factor = 2
+const alpha = 4
+var first = 1
+var second = 3
+func value() {
+  return first + second
+}`;
+		expect(formatIcx(source)).toBe(formatted);
+		expect(formatIcx(formatted)).toBe(formatted);
+	});
+
+	test("сохраняет порядок const/var и не переносит объявления из housing", () => {
+		const source = `const z=1
+const a=2
+var z=3
+var a=4
+housing Main {
+ use defines
+ var b=2
+ const a=1
+}`;
+		expect(formatIcx(source)).toBe(`const z = 1
+const a = 2
+var z = 3
+var a = 4
+housing Main {
+  use defines
+  var b = 2
+  const a = 1
+}`);
+	});
+
+	test("схлопывает лишние пустые строки и сохраняет CRLF", () => {
+		const source = "const a=1\r\n\r\n\r\nconst b=2\r\n\r\n\r\nvar c=3\r\nuse defines";
+		expect(formatIcx(source)).toBe("use defines\r\nconst a = 1\r\nconst b = 2\r\nvar c = 3");
+	});
+
 	test("LSP использует FormattingOptions", async () => {
 		const source = "if true {\nvar a=1\n}";
 		const document = TextDocument.create("file:///format.icx", "icx", 1, source);

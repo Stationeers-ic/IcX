@@ -1,4 +1,4 @@
-import type { AnalysisResult, FunctionSymbol, HousingUnit, RemoteLink, VariableSymbol } from "../analysis/analyzer";
+import type { AnalysisResult, DefineSymbol, FunctionSymbol, HousingUnit, RemoteLink, VariableSymbol } from "../analysis/analyzer";
 import { error, type Diagnostic, type SourceSpan } from "../core/diagnostics";
 import { CONSTANT_SET, isDeviceName, isRegisterName, MATH_FUNCTION_ARITY } from "../ic10-metadata";
 import type { Expression, Statement, VariableDeclaration } from "../syntax/ast";
@@ -15,12 +15,20 @@ export interface SourceMapEntry {
 	sourceEnd: number;
 }
 
+export interface IcxConsoleEvent {
+	level: "log" | "warn" | "error";
+	outputLine: number;
+	span: SourceSpan;
+	arguments: Expression[];
+}
+
 export interface GeneratedOutput {
 	name: string;
 	fileName: string;
 	code: string;
 	lines: GeneratedLine[];
 	sourceMap: SourceMapEntry[];
+	consoleEvents: IcxConsoleEvent[];
 }
 
 export interface GenerateResult {
@@ -65,13 +73,16 @@ class Generator {
 	private readonly outputs: GeneratedOutput[] = [];
 	private readonly referenceSymbols = new Map<string, VariableSymbol>();
 	private readonly functionReferences = new Map<string, FunctionSymbol>();
+	private readonly defineReferences = new Map<string, DefineSymbol>();
 	private readonly functionLabels = new Map<FunctionSymbol, string>();
 	private readonly returnLabels = new Map<FunctionSymbol, string>();
 	private currentFunction?: FunctionSymbol;
 	private housing!: HousingUnit;
 	private lines: GeneratedLine[] = [];
+	private consoleEvents: IcxConsoleEvent[] = [];
 	private useAlias = false;
 	private useComments = false;
+	private useDefines = false;
 	private labelId = 0;
 	private readonly loopStack: { breakLabel: string; continueLabel: string }[] = [];
 
@@ -81,6 +92,8 @@ class Generator {
 				this.referenceSymbols.set(this.key(reference.span), reference.symbol);
 			} else if (reference.symbol.kind === "function") {
 				this.functionReferences.set(this.key(reference.span), reference.symbol);
+			} else if (reference.symbol.kind === "define") {
+				this.defineReferences.set(this.key(reference.span), reference.symbol);
 			}
 		}
 	}
@@ -89,8 +102,10 @@ class Generator {
 		for (const housing of this.analysis.housings) {
 			this.housing = housing;
 			this.lines = [];
+			this.consoleEvents = [];
 			this.useAlias = this.hasDirective(housing, "alias");
 			this.useComments = this.hasDirective(housing, "comment");
+			this.useDefines = this.hasDirective(housing, "defines");
 			this.labelId = 0;
 			this.loopStack.length = 0;
 			this.currentFunction = undefined;
@@ -109,6 +124,8 @@ class Generator {
 				this.emit(`${endLabel}:`, housing.span);
 				housing.needsStack = true;
 			}
+			const generatedLineCount = this.lines.length;
+			if (this.useDefines) this.lines.unshift(...this.globalDefineLines(housing));
 			if (housing.needsStack) {
 				this.lines.unshift({ text: `move sp ${housing.localSlots + housing.remoteSlots}`, span: housing.span });
 			}
@@ -124,6 +141,10 @@ class Generator {
 					sourceEnd: line.span.end,
 				})),
 				lines: [...this.lines],
+				consoleEvents: this.consoleEvents.map((event) => ({
+					...event,
+					outputLine: event.outputLine + this.lines.length - generatedLineCount,
+				})),
 			});
 		}
 		return { outputs: this.outputs, diagnostics: this.diagnostics };
@@ -144,6 +165,13 @@ class Generator {
 
 	private emitStatementBody(statement: Statement): void {
 		switch (statement.kind) {
+			case "ConstDeclaration": {
+				if (this.useDefines) {
+					const symbol = this.housing.defines.get(statement.name.name);
+					if (symbol) this.emit(`define ${symbol.name} ${symbol.value}`, statement.span);
+				}
+				return;
+			}
 			case "VariableDeclaration": {
 				const symbol = this.housing.variables.find((candidate) => candidate.declaration === statement);
 				if (!symbol?.location) return;
@@ -180,6 +208,8 @@ class Generator {
 					let replacement: string | undefined;
 					if (reference.symbol.kind === "variable" && reference.symbol.location?.kind === "register") {
 						replacement = reference.symbol.location.register;
+					} else if (reference.symbol.kind === "define" && reference.symbol.declaration && !this.useDefines) {
+						replacement = reference.symbol.value;
 					} else if (reference.symbol.kind === "alias" && !this.useAlias) {
 						replacement = reference.symbol.target;
 					}
@@ -327,6 +357,15 @@ class Generator {
 		}
 		if (expression.kind === "CallExpression" && expression.callee.kind === "MemberExpression") {
 			const member = expression.callee;
+			if (member.object.kind === "Identifier" && member.object.name === "console" && ["log", "warn", "error"].includes(member.property.name)) {
+				this.consoleEvents.push({
+					level: member.property.name as "log" | "warn" | "error",
+					outputLine: this.lines.length,
+					span: expression.span,
+					arguments: expression.arguments,
+				});
+				return;
+			}
 			const device = this.device(member.object);
 			if (!device) return;
 			if (expression.arguments[0]) this.emitInto(expression.arguments[0], "r14");
@@ -355,6 +394,11 @@ class Generator {
 				const symbol = this.referenceSymbols.get(this.key(expression.span));
 				if (symbol) {
 					this.load(symbol, target, expression.span);
+					return;
+				}
+				const define = this.defineReferences.get(this.key(expression.span));
+				if (define?.declaration && !this.useDefines) {
+					this.emit(`move ${target} ${define.value}`, expression.span);
 					return;
 				}
 				this.emit(`move ${target} ${expression.name}`, expression.span);
@@ -823,7 +867,37 @@ class Generator {
 		return CONSTANT_SET.has(name) ? name : undefined;
 	}
 
-	private hasDirective(housing: HousingUnit, feature: "alias" | "comment"): boolean {
+	private globalDefineLines(housing: HousingUnit): GeneratedLine[] {
+		const required = new Set<DefineSymbol>();
+		for (const symbol of this.analysis.globalDefines.values()) {
+			const used = this.analysis.references.some((reference) =>
+				reference.symbol === symbol && reference.span.start >= housing.span.start && reference.span.end <= housing.span.end,
+			);
+			if (used) required.add(symbol);
+		}
+		let expanded = true;
+		while (expanded) {
+			expanded = false;
+			for (const symbol of [...required]) {
+				const declaration = symbol.declaration;
+				if (!declaration) continue;
+				for (const reference of this.analysis.references) {
+					if (reference.span.start < declaration.initializer.span.start || reference.span.end > declaration.initializer.span.end) continue;
+					if (reference.symbol.kind !== "define" || this.analysis.globalDefines.get(reference.symbol.name) !== reference.symbol) continue;
+					if (!required.has(reference.symbol)) {
+						required.add(reference.symbol);
+						expanded = true;
+					}
+				}
+			}
+		}
+		return [...this.analysis.globalDefines.values()].filter((symbol) => required.has(symbol)).map((symbol) => ({
+			text: `define ${symbol.name} ${symbol.value}${this.useComments && symbol.declaration?.comment ? ` ${symbol.declaration.comment}` : ""}`,
+			span: symbol.declaration?.span ?? symbol.span,
+		}));
+	}
+
+	private hasDirective(housing: HousingUnit, feature: "alias" | "comment" | "defines"): boolean {
 		return [...this.analysis.ast.body, ...housing.body].some(
 			(statement) => statement.kind === "UseStatement" && statement.feature === feature,
 		);

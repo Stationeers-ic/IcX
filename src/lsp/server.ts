@@ -75,7 +75,7 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
       documentFormattingProvider: true,
       semanticTokensProvider: { legend: semanticTokensLegend, full: true },
     },
-    serverInfo: { name: "IcX Language Server", version: "0.1.3" },
+    serverInfo: { name: "IcX Language Server", version: "0.1.4" },
   };
 });
 
@@ -181,6 +181,7 @@ connection.onRequest(
         fileName: output.fileName,
         code: output.code,
         sourceMap: output.sourceMap,
+        consoleEvents: output.consoleEvents,
       })),
       diagnostics: toLspDiagnostics(document, result),
     };

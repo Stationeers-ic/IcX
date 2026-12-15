@@ -12,7 +12,7 @@ export {
 	type IcxHousingEnvironment,
 } from "./environment";
 export type { Diagnostic, DiagnosticSeverity, SourceSpan } from "./core/diagnostics";
-export type { GeneratedLine, GeneratedOutput, SourceMapEntry } from "./backend/generator";
+export type { GeneratedLine, GeneratedOutput, IcxConsoleEvent, SourceMapEntry } from "./backend/generator";
 export type {
 	AliasSymbol,
 	AnalysisResult,

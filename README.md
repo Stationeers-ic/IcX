@@ -111,6 +111,37 @@ The `var name in rN` declaration pins a variable to register `r0–r13`. Without
 
 At runtime, all values are IC10 numbers. Arithmetic is performed by generated game instructions. Prefix `++x`/`--x` returns the updated value, while postfix `x++`/`x--` returns the value from before the update.
 
+## Constants
+
+Declare compile-time constants at the top level of a housing:
+
+```icx
+const factor = 10
+const offset = pow(2, 3) + 1
+
+var result = factor + offset
+add r0 factor 2
+```
+
+By default, a constant has no runtime storage and its value is substituted everywhere during compilation. The example generates `move r0 19` and `add r0 10 2`. Raw IC10 operands are substituted too.
+
+With `use defines`, the same declaration is emitted as IC10 `define` and references keep the constant name:
+
+```icx
+use defines
+const factor = 10
+```
+
+```ic10
+define factor 10
+move r0 factor
+add r0 factor 2
+```
+
+Constant initializers are evaluated at compile time and can use numeric and Boolean literals, IC10 constants, earlier `const` declarations, arithmetic and bitwise operators, `HASH()`/`STR()`, and deterministic built-in numeric functions. Arrays, variables, devices, `rand`, assignments, and user-function calls are not constant expressions. Constants cannot be reassigned.
+
+In a multi-housing program, `const` may also be declared outside all housings at file level. With `use defines`, each global definition is emitted only into housings that reference it, including definitions required by other used constants. Unused global constants are omitted. A housing-level `const` with the same name shadows the global one; without `use defines`, global values are inlined as usual.
+
 ## Functions
 
 Declare a function at the top level of a housing with either braces or `begin`/`end`:
@@ -136,6 +167,25 @@ Parameters can also be separated by whitespace in a declaration (`func add(a b)`
 `return expression` produces a numeric result. A bare `return` and reaching the end of the function both return `0`, so every call can be used as an expression. Functions can read and assign outer housing variables, use devices and constants, and call built-in or user functions.
 
 Parameters and ordinary local variables use static memory in the owning housing. A local `var name in rN` keeps explicit register allocation and is saved and restored by the function. Return addresses are preserved on the stack, allowing nested calls of different functions. Direct and mutual recursion is rejected during analysis because recursive invocations would overwrite static parameters and locals.
+
+## Debug console
+
+Use `console.log`, `console.warn`, or `console.error` as standalone statements:
+
+```icx
+var a = 555
+var values = [1, 2, 3]
+
+console.log("Message", a)
+console.warn("Array", values, values[1], values.length)
+console.error("Sum", a + values[2])
+```
+
+During VS Code debugging these produce `Message 555`, `Array [1, 2, 3] 2 3`, and `Sum 558`. Log messages use normal program output; warnings and errors use error output. Each message includes its original IcX source location and repeats normally inside loops.
+
+Arguments can be strings, numbers, booleans, array literals and variables, array elements and lengths, shared values, device properties, registers, constants, arithmetic expressions, and built-in numeric functions. Multiple arguments are separated by spaces. Shared values are prefixed with their housing, for example `[shared Storage] 20`. Passing a device such as `d0` prints its current properties.
+
+Console statements generate no IC10 instructions and do not change program state. The compiler stores debug events and expression ASTs in the manifest, and the VS Code debugger evaluates them when execution reaches the following generated instruction. Arguments must be read-only: assignments, updates, user-function calls, and device commands are rejected. Use `console.log()` with no arguments for a blank line.
 
 ## Arrays
 
@@ -508,6 +558,8 @@ The analyzer runs during editing and before IC10 generation:
 
 **Format Document** (`Shift+Alt+F`) formats IcX through the language server:
 
+- moves top-level `use` directives to the beginning and sorts them by directive name, then places `const` declarations before `var` declarations while preserving their original order inside each group;
+- keeps declarations inside housings, functions, and nested blocks in place, moves leading comments with their declarations, and allows at most one empty line between declarations;
 - indents nested `{}`, `if/endif`, `while/endwhile`, and `for/endfor`;
 - handles `else`, `else if`, and `housing`;
 - adds spaces around binary operators and after commas/semicolons;
