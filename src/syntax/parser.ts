@@ -4,6 +4,7 @@ import type {
 	Expression,
 	ForOfStatement,
 	ForStatement,
+	FunctionDeclaration,
 	HousingStatement,
 	Identifier,
 	IfStatement,
@@ -101,7 +102,7 @@ class Parser {
 			}
 			const code = line.code.trim();
 			if (shouldStop?.(code)) break;
-			if (code === "}" || /^(?:else\b|endif\b|endwhile\b|endfor\b)/.test(code)) {
+			if (code === "}" || /^(?:else\b|endif\b|endwhile\b|endfor\b|end\b)/.test(code)) {
 				this.diagnostics.push(error("ICX001", `Неожиданное закрытие блока: ${code}`, this.lineSpan(line)));
 				this.index++;
 				continue;
@@ -114,6 +115,10 @@ class Parser {
 			if (/^use\b/.test(code)) {
 				statements.push(this.parseUse(line));
 				this.index++;
+				continue;
+			}
+			if (/^func\b/.test(code)) {
+				statements.push(this.parseFunction());
 				continue;
 			}
 			if (/^if\b/.test(code)) {
@@ -154,6 +159,20 @@ class Parser {
 				this.index++;
 				continue;
 			}
+			if (/^return\b/.test(code)) {
+				const argumentText = code.replace(/^return\b/, "").trim();
+				const argumentOffset = findSubsequenceOffset(code, argumentText, 6);
+				statements.push({
+					kind: "ReturnStatement",
+					argument: argumentText
+						? this.parseExpressionText(argumentText, line.codeStart + line.code.indexOf(code) + argumentOffset)
+						: undefined,
+					comment: line.comment,
+					span: this.lineSpan(line),
+				});
+				this.index++;
+				continue;
+			}
 			if (/^(?:shared\s+)?var\b/.test(code)) {
 				statements.push({ ...this.parseVariableLine(line), comment: line.comment });
 				this.index++;
@@ -175,6 +194,43 @@ class Parser {
 			comment: line.comment,
 			span: this.lineSpan(line),
 		};
+	}
+
+	private parseFunction(): FunctionDeclaration {
+		const header = this.currentHeader();
+		const match = header.code.match(/^func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\((.*)\)\s*(\{|begin)?\s*$/);
+		if (!match?.[3]) {
+			this.diagnostics.push(error("ICX008", "Ожидается func name(args) { ... } или func name(args) begin ... end", header.span));
+			this.index++;
+			return {
+				kind: "FunctionDeclaration",
+				name: { kind: "Identifier", name: `Invalid${this.index}`, span: header.span },
+				parameters: [],
+				body: [],
+				comment: header.comment,
+				span: header.span,
+			};
+		}
+		const nameStart = header.codeStart + header.code.indexOf(match[1]!);
+		const name: Identifier = { kind: "Identifier", name: match[1]!, span: { start: nameStart, end: nameStart + match[1]!.length } };
+		const parameters: Identifier[] = [];
+		const parametersStart = header.codeStart + header.code.indexOf("(") + 1;
+		let previous: Token | undefined;
+		for (const token of new Lexer(match[2]!).tokenize()) {
+			if (token.type === "eof") break;
+			const span = { start: parametersStart + token.start, end: parametersStart + token.end };
+			if (token.type === "identifier") {
+				parameters.push({ kind: "Identifier", name: token.value, span });
+			} else if (token.value !== "," || previous?.type !== "identifier") {
+				this.diagnostics.push(error("ICX009", `Некорректный параметр функции: ${token.value}`, span));
+			}
+			previous = token;
+		}
+		const braced = match[3] === "{";
+		this.index++;
+		const body = this.parseStatements((code) => (braced ? code.startsWith("}") : /^end\b/.test(code)));
+		const end = this.consumeBlockEnd(braced ? "}" : "end", `func ${name.name}`);
+		return { kind: "FunctionDeclaration", name, parameters, body, comment: header.comment, span: { start: header.span.start, end } };
 	}
 
 	private parseIfChain(): IfStatement {

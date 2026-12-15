@@ -3,6 +3,7 @@ import { CONSTANT_SET, IC10_KEYWORDS, isDeviceName, isLogicName, isRegisterName,
 import type {
 	Expression,
 	ForOfStatement,
+	FunctionDeclaration,
 	HousingStatement,
 	MemberExpression,
 	Program,
@@ -26,6 +27,19 @@ export interface VariableSymbol {
 	internal?: boolean;
 	references: SymbolReference[];
 	location?: VariableLocation;
+	function?: FunctionSymbol;
+}
+
+export interface FunctionSymbol {
+	kind: "function";
+	name: string;
+	declaration: FunctionDeclaration;
+	scope: Scope;
+	housing: HousingUnit;
+	parameters: VariableSymbol[];
+	variables: VariableSymbol[];
+	calls: Set<FunctionSymbol>;
+	references: SymbolReference[];
 }
 
 export interface AliasSymbol {
@@ -46,7 +60,7 @@ export interface DefineSymbol {
 	references: SymbolReference[];
 }
 
-export type Symbol = VariableSymbol | AliasSymbol | DefineSymbol;
+export type Symbol = VariableSymbol | FunctionSymbol | AliasSymbol | DefineSymbol;
 
 export interface SymbolReference {
 	name: string;
@@ -74,6 +88,7 @@ export interface HousingUnit {
 	span: SourceSpan;
 	scope: Scope;
 	variables: VariableSymbol[];
+	functions: Map<string, FunctionSymbol>;
 	aliases: Map<string, AliasSymbol>;
 	defines: Map<string, DefineSymbol>;
 	remotes: RemoteLink[];
@@ -105,6 +120,7 @@ interface WalkContext {
 	housing: HousingUnit;
 	scope: Scope;
 	loopDepth: number;
+	function?: FunctionSymbol;
 }
 
 type ExpressionUsage = "read" | "statement" | "write" | "call";
@@ -160,10 +176,15 @@ class Analyzer {
 		for (const housing of this.housings) {
 			housing.environment = selectHousingEnvironment(this.environment, housing.name, !housing.statement);
 			this.bodyScopes.set(housing.body, housing.scope);
+			this.declareFunctions(housing);
 			this.walkStatements(housing.body, { housing, scope: housing.scope, loopDepth: 0 });
+			for (const symbol of housing.functions.values()) {
+				this.walkStatements(symbol.declaration.body, { housing, scope: symbol.scope, loopDepth: 0, function: symbol });
+			}
 		}
 		this.resolveRemotes();
 		this.resolveSharedMembers();
+		this.checkRecursiveCalls();
 		this.runStaticChecks();
 		return {
 			ast: this.ast,
@@ -192,6 +213,7 @@ class Analyzer {
 			span: sourceSpan,
 			scope,
 			variables: [],
+			functions: new Map(),
 			aliases: new Map(),
 			defines: new Map(),
 			remotes: [],
@@ -201,13 +223,64 @@ class Analyzer {
 		});
 	}
 
+	private declareFunctions(housing: HousingUnit): void {
+		for (const declaration of housing.body) {
+			if (declaration.kind !== "FunctionDeclaration") continue;
+			const name = declaration.name.name;
+			if (housing.functions.has(name) || MATH_FUNCTION_ARITY[name] !== undefined || name === "HASH" || name === "STR") {
+				this.diagnostics.push(error("ICX216", `Имя ${name} уже объявлено`, declaration.name.span, housing.name));
+				continue;
+			}
+			const scope = this.childScope(housing.scope, declaration.span);
+			const symbol: FunctionSymbol = {
+				kind: "function",
+				name,
+				declaration,
+				scope,
+				housing,
+				parameters: [],
+				variables: [],
+				calls: new Set(),
+				references: [],
+			};
+			housing.functions.set(name, symbol);
+			this.bodyScopes.set(declaration.body, scope);
+			this.declarations.push({ name, span: declaration.name.span, symbol });
+			for (const parameter of declaration.parameters) {
+				const parameterDeclaration: VariableDeclaration = {
+					kind: "VariableDeclaration",
+					name: parameter,
+					span: parameter.span,
+				};
+				const parameterSymbol: VariableSymbol = {
+					kind: "variable",
+					name: parameter.name,
+					declaration: parameterDeclaration,
+					scope,
+					housing,
+					function: symbol,
+					references: [],
+				};
+				if (scope.symbols.has(parameter.name)) {
+					this.diagnostics.push(error("ICX203", `Переменная ${parameter.name} уже объявлена в этой области`, parameter.span, housing.name));
+				} else {
+					scope.symbols.set(parameter.name, parameterSymbol);
+				}
+				symbol.parameters.push(parameterSymbol);
+				symbol.variables.push(parameterSymbol);
+				housing.variables.push(parameterSymbol);
+				this.declarations.push({ name: parameter.name, span: parameter.span, symbol: parameterSymbol });
+			}
+		}
+	}
+
 	private walkStatements(statements: Statement[], context: WalkContext): void {
 		let unreachable = false;
 		let reportedUnreachable = false;
 		for (const statement of statements) {
 			if (statement.kind === "RawStatement" && /^[A-Za-z_]\w*:/.test(statement.text)) unreachable = false;
 			if (unreachable && !reportedUnreachable) {
-				this.diagnostics.push(warning("ICX232", "Код недостижим после break или continue", statement.span, context.housing.name));
+				this.diagnostics.push(warning("ICX232", "Код недостижим после break, continue или return", statement.span, context.housing.name));
 				reportedUnreachable = true;
 			}
 			switch (statement.kind) {
@@ -232,6 +305,9 @@ class Analyzer {
 					if (existing) {
 						this.diagnostics.push(error("ICX203", `Переменная ${statement.name.name} уже объявлена в этой области`, statement.name.span, context.housing.name));
 					}
+					if (context.scope === context.housing.scope && context.housing.functions.has(statement.name.name)) {
+						this.diagnostics.push(error("ICX216", `Имя ${statement.name.name} уже объявлено`, statement.name.span, context.housing.name));
+					}
 					if (context.scope.parent) {
 						const shadowed = this.resolveVariable(context.scope.parent, statement.name.name);
 						if (shadowed) {
@@ -247,10 +323,12 @@ class Analyzer {
 						shared: statement.shared,
 						pin: statement.pin,
 						arrayLength,
+						function: context.function,
 						references: [],
 					};
 					context.scope.symbols.set(symbol.name, symbol);
 					context.housing.variables.push(symbol);
+					context.function?.variables.push(symbol);
 					this.declarations.push({ name: symbol.name, span: statement.name.span, symbol });
 					if (statement.initializer?.kind === "ArrayLiteral") {
 						for (const element of statement.initializer.elements) this.walkExpression(element, context, "read");
@@ -337,6 +415,7 @@ class Analyzer {
 						declaration: itemDeclaration,
 						scope,
 						housing: context.housing,
+						function: context.function,
 						references: [],
 					};
 					const indexName = `__icx_index_${statement.span.start}`;
@@ -351,12 +430,14 @@ class Analyzer {
 						declaration: indexDeclaration,
 						scope,
 						housing: context.housing,
+						function: context.function,
 						internal: true,
 						references: [],
 					};
 					scope.symbols.set(item.name, item);
 					scope.symbols.set(index.name, index);
 					context.housing.variables.push(item, index);
+					context.function?.variables.push(item, index);
 					this.declarations.push({ name: item.name, span: statement.item.span, symbol: item });
 					if (array?.arrayLength !== undefined) this.forOfLoops.set(statement, { item, index, array });
 					this.walkStatements(statement.body, { housing: context.housing, scope, loopDepth: context.loopDepth + 1 });
@@ -368,6 +449,17 @@ class Analyzer {
 						this.diagnostics.push(error("ICX204", `${statement.kind === "BreakStatement" ? "break" : "continue"} допустим только внутри цикла`, statement.span, context.housing.name));
 					}
 					break;
+				case "FunctionDeclaration":
+					if (context.function || context.scope !== context.housing.scope) {
+						this.diagnostics.push(error("ICX260", "Функция может быть объявлена только на верхнем уровне housing", statement.span, context.housing.name));
+					}
+					break;
+				case "ReturnStatement":
+					if (!context.function) {
+						this.diagnostics.push(error("ICX261", "return допустим только внутри функции", statement.span, context.housing.name));
+					}
+					if (statement.argument) this.walkExpression(statement.argument, context, "read");
+					break;
 				case "RemoteStatement":
 				case "UseStatement":
 					break;
@@ -375,7 +467,7 @@ class Analyzer {
 					this.diagnostics.push(error("ICX205", "Housing не может быть вложенным", statement.span, context.housing.name));
 					break;
 			}
-			if (statement.kind === "BreakStatement" || statement.kind === "ContinueStatement") unreachable = true;
+			if (statement.kind === "BreakStatement" || statement.kind === "ContinueStatement" || statement.kind === "ReturnStatement") unreachable = true;
 		}
 	}
 
@@ -482,6 +574,16 @@ class Analyzer {
 			case "CallExpression": {
 				if (expression.callee.kind === "Identifier") {
 					const name = expression.callee.name;
+					const functionSymbol = context.housing.functions.get(name);
+					if (functionSymbol) {
+						this.addReference(name, expression.callee.span, functionSymbol);
+						context.function?.calls.add(functionSymbol);
+						if (expression.arguments.length !== functionSymbol.parameters.length) {
+							this.diagnostics.push(error("ICX226", `${name} ожидает аргументов: ${functionSymbol.parameters.length}, получено: ${expression.arguments.length}`, expression.span, context.housing.name));
+						}
+						for (const argument of expression.arguments) this.walkExpression(argument, context, "read");
+						return;
+					}
 					if (name === "HASH" || name === "STR") {
 						if (expression.arguments.length !== 1 || expression.arguments[0]?.kind !== "StringLiteral") {
 							this.diagnostics.push(error("ICX209", `${name} ожидает один строковый литерал`, expression.span, context.housing.name));
@@ -586,7 +688,7 @@ class Analyzer {
 				housing: context.housing,
 				references: [],
 			};
-			if (context.housing.aliases.has(name) || context.housing.defines.has(name)) {
+			if (context.housing.aliases.has(name) || context.housing.defines.has(name) || context.housing.functions.has(name)) {
 				this.diagnostics.push(error("ICX216", `Имя ${name} уже объявлено`, symbol.span, context.housing.name));
 			}
 			context.housing.aliases.set(name, symbol);
@@ -602,6 +704,9 @@ class Analyzer {
 				housing: context.housing,
 				references: [],
 			};
+			if (context.housing.aliases.has(name) || context.housing.defines.has(name) || context.housing.functions.has(name)) {
+				this.diagnostics.push(error("ICX216", `Имя ${name} уже объявлено`, symbol.span, context.housing.name));
+			}
 			context.housing.defines.set(name, symbol);
 			this.declarations.push({ name, span: symbol.span, symbol });
 		}
@@ -732,6 +837,31 @@ class Analyzer {
 		}
 		if (usage === "write" && !property.canWrite) {
 			this.diagnostics.push(error("ICX242", `${binding.prefabName}.${property.name} доступен только для чтения`, expression.property.span, housing.name));
+		}
+	}
+
+	private checkRecursiveCalls(): void {
+		const visiting = new Set<FunctionSymbol>();
+		const visited = new Set<FunctionSymbol>();
+		const reported = new Set<FunctionSymbol>();
+		const visit = (symbol: FunctionSymbol): void => {
+			if (visited.has(symbol)) return;
+			visiting.add(symbol);
+			for (const callee of symbol.calls) {
+				if (visiting.has(callee)) {
+					if (!reported.has(symbol)) {
+						this.diagnostics.push(error("ICX262", `Рекурсивный вызов ${symbol.name} → ${callee.name} не поддерживается`, symbol.declaration.name.span, symbol.housing.name));
+						reported.add(symbol);
+					}
+					continue;
+				}
+				visit(callee);
+			}
+			visiting.delete(symbol);
+			visited.add(symbol);
+		};
+		for (const housing of this.housings) {
+			for (const symbol of housing.functions.values()) visit(symbol);
 		}
 	}
 

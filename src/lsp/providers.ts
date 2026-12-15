@@ -18,6 +18,7 @@ import { TextDocument } from "vscode-languageserver-textdocument";
 import {
   findReferenceAt,
   deviceBindingForName,
+  type FunctionSymbol,
   visibleVariablesAt,
   type AnalysisResult,
   type HousingUnit,
@@ -62,6 +63,10 @@ const keywords = [
   "reverse",
   "break",
   "continue",
+  "func",
+  "begin",
+  "end",
+  "return",
   "housing",
   "remote",
   "via",
@@ -235,6 +240,18 @@ export function completions(
         sortText: `0_${symbol.name}`,
       });
     }
+    for (const symbol of housing.functions.values()) {
+      items.push({
+        label: symbol.name,
+        kind: CompletionItemKind.Function,
+        detail: functionSignature(symbol),
+        documentation: {
+          kind: MarkupKind.Markdown,
+          value: `\`\`\`icx\n${functionSignature(symbol)}\n\`\`\``,
+        },
+        sortText: `0_${symbol.name}`,
+      });
+    }
     for (const alias of housing.aliases.values()) {
       items.push({
         label: alias.name,
@@ -290,6 +307,8 @@ export function hover(
   let contents = "";
   if (symbol.kind === "variable") {
     contents = `### ${symbol.name}\n\n**${locationText(symbol)}** · ${providerText[locale].housing} \`${symbol.housing.name}\``;
+  } else if (symbol.kind === "function") {
+    contents = `### ${symbol.name}\n\n\`\`\`icx\n${functionSignature(symbol)}\n\`\`\`\n${providerText[locale].housing} \`${symbol.housing.name}\``;
   } else if (symbol.kind === "alias") {
     contents = `### ${symbol.name}\n\n${providerText[locale].deviceAlias} → \`${symbol.target}\``;
   } else {
@@ -387,7 +406,7 @@ export function documentSymbols(
   for (const housing of result.analysis.housings) {
     const children: DocumentSymbol[] = [];
     for (const variable of housing.variables) {
-      if (variable.internal) continue;
+      if (variable.internal || variable.function) continue;
       children.push(
         symbol(
           variable.name,
@@ -400,6 +419,33 @@ export function documentSymbols(
           locationText(variable),
         ),
       );
+    }
+    for (const functionSymbol of housing.functions.values()) {
+      const functionChildren: DocumentSymbol[] = [];
+      for (const variable of functionSymbol.variables) {
+        if (variable.internal) continue;
+        functionChildren.push(
+          symbol(
+            variable.name,
+            variable.arrayLength !== undefined ? SymbolKind.Array : SymbolKind.Variable,
+            document,
+            variable.declaration.span,
+            variable.declaration.name.span,
+            locationText(variable),
+          ),
+        );
+      }
+      children.push({
+        ...symbol(
+          functionSymbol.name,
+          SymbolKind.Function,
+          document,
+          functionSymbol.declaration.span,
+          functionSymbol.declaration.name.span,
+          functionSignature(functionSymbol),
+        ),
+        children: functionChildren,
+      });
     }
     for (const alias of housing.aliases.values()) {
       children.push(
@@ -474,6 +520,9 @@ export function semanticTokens(
           type = tokenTypes.indexOf("variable");
           if (reference.symbol.declaration.name.span.start === offset)
             modifier = 1;
+        } else if (reference?.symbol.kind === "function") {
+          type = tokenTypes.indexOf("function");
+          if (reference.symbol.declaration.name.span.start === offset) modifier = 1;
         } else if (reference?.symbol.kind === "alias")
           type = tokenTypes.indexOf("type");
         else if (reference?.symbol.kind === "define")
@@ -666,6 +715,10 @@ function housingAt(
       (housing) => housing.span.start <= offset && offset <= housing.span.end,
     ) ?? analysis.housings[0]
   );
+}
+
+function functionSignature(symbol: FunctionSymbol): string {
+  return `func ${symbol.name}(${symbol.parameters.map((parameter) => parameter.name).join(", ")})`;
 }
 
 function locationText(

@@ -71,6 +71,18 @@ export interface ContinueStatement extends Node {
 	kind: "ContinueStatement";
 }
 
+export interface FunctionDeclaration extends Node {
+	kind: "FunctionDeclaration";
+	name: Identifier;
+	parameters: Identifier[];
+	body: Statement[];
+}
+
+export interface ReturnStatement extends Node {
+	kind: "ReturnStatement";
+	argument?: Expression;
+}
+
 export interface HousingStatement extends Node {
 	kind: "HousingStatement";
 	name: Identifier;
@@ -99,6 +111,8 @@ export type Statement =
 	| ForOfStatement
 	| BreakStatement
 	| ContinueStatement
+	| FunctionDeclaration
+	| ReturnStatement
 	| HousingStatement
 	| RemoteStatement
 	| UseStatement;

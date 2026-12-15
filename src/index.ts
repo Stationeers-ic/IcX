@@ -18,6 +18,7 @@ export type {
 	AnalysisResult,
 	DefineSymbol,
 	ForOfLoopSymbols,
+	FunctionSymbol,
 	HousingUnit,
 	Scope,
 	Symbol,

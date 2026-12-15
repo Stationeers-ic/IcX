@@ -103,6 +103,19 @@ fixed(
   "Expected use alias or use comment",
   "Ожидается use alias или use comment",
 );
+fixed(
+  "ICX008",
+  "parser.functionSyntax",
+  "Expected func name(args) { ... } or func name(args) begin ... end",
+  "Ожидается func name(args) { ... } или func name(args) begin ... end",
+);
+dynamic(
+  "ICX009",
+  "parser.functionParameter",
+  "Invalid function parameter: {parameter}",
+  "Некорректный параметр функции: {parameter}",
+  "Некорректный параметр функции: (?<parameter>.*)",
+);
 dynamic(
   "ICX101",
   "parser.unexpectedToken",
@@ -300,8 +313,8 @@ dynamic(
 fixed(
   "ICX232",
   "analysis.unreachable",
-  "Code is unreachable after break or continue",
-  "Код недостижим после break или continue",
+  "Code is unreachable after break, continue, or return",
+  "Код недостижим после break, continue или return",
 );
 dynamic(
   "ICX233",
@@ -498,6 +511,25 @@ dynamic(
   "Index {index} is outside array {name} [0..{max}]",
   "Индекс {index} вне границ массива {name} [0..{max}]",
   "Индекс (?<index>-?\\d+) вне границ массива (?<name>.*) \\[0\\.\\.(?<max>\\d+)\\]",
+);
+fixed(
+  "ICX260",
+  "analysis.nestedFunction",
+  "Functions can be declared only at the top level of a housing",
+  "Функция может быть объявлена только на верхнем уровне housing",
+);
+fixed(
+  "ICX261",
+  "analysis.returnOutsideFunction",
+  "return is valid only inside a function",
+  "return допустим только внутри функции",
+);
+dynamic(
+  "ICX262",
+  "analysis.recursiveCall",
+  "Recursive call {caller} → {callee} is not supported",
+  "Рекурсивный вызов {caller} → {callee} не поддерживается",
+  "Рекурсивный вызов (?<caller>.*) → (?<callee>.*) не поддерживается",
 );
 
 fixed(

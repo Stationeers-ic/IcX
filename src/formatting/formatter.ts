@@ -44,14 +44,14 @@ function splitComment(line: string): { code: string; comment: string } {
 }
 
 function dedentsBefore(code: string): boolean {
-	return /^(?:}|else\b|endif\b|endwhile\b|endfor\b)/.test(code);
+	return /^(?:}|else\b|endif\b|endwhile\b|endfor\b|end\b)/.test(code);
 }
 
 function opensBlock(code: string): boolean {
-	if (/^(?:endif|endwhile|endfor)\b/.test(code)) return false;
+	if (/^(?:endif|endwhile|endfor|end)\b/.test(code)) return false;
 	if (code.endsWith("{")) return true;
 	if (code === "}") return false;
-	return /^(?:if|while|for|else)\b/.test(code) || code === "{";
+	return /^(?:if|while|for|else|func)\b/.test(code) || code === "{";
 }
 
 function normalizeCode(code: string): string {

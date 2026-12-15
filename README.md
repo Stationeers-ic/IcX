@@ -1,6 +1,6 @@
 # IcX
 
-IcX is a high-level language for Stationeers IC10. It adds named variables, expressions, device properties and commands, structured conditionals and loops, while allowing you to freely mix them with plain IC10.
+IcX is a high-level language for Stationeers IC10. It adds named variables, expressions, user functions, device properties and commands, structured conditionals and loops, while allowing you to freely mix them with plain IC10.
 
 The package includes:
 
@@ -110,6 +110,32 @@ The `var name in rN` declaration pins a variable to register `r0–r13`. Without
 - compile-time `HASH("text")` and `STR("text")`.
 
 At runtime, all values are IC10 numbers. Arithmetic is performed by generated game instructions. Prefix `++x`/`--x` returns the updated value, while postfix `x++`/`x--` returns the value from before the update.
+
+## Functions
+
+Declare a function at the top level of a housing with either braces or `begin`/`end`:
+
+```icx
+func add(a, b) {
+  return a + b
+}
+
+func normalize(value) begin
+  if value < 0 {
+    return 0
+  }
+  return add(value, value)
+end
+
+var result = normalize(3) # 6
+normalize(4)              # The return value may be ignored
+```
+
+Parameters can also be separated by whitespace in a declaration (`func add(a b)`). Call arguments are comma-separated expressions and are evaluated once from left to right. Functions are visible throughout their housing, so calls may appear before the declaration. Each housing has its own function namespace; nested declarations and cross-housing calls are not supported.
+
+`return expression` produces a numeric result. A bare `return` and reaching the end of the function both return `0`, so every call can be used as an expression. Functions can read and assign outer housing variables, use devices and constants, and call built-in or user functions.
+
+Parameters and ordinary local variables use static memory in the owning housing. A local `var name in rN` keeps explicit register allocation and is saved and restored by the function. Return addresses are preserved on the stack, allowing nested calls of different functions. Direct and mutual recursion is rejected during analysis because recursive invocations would overwrite static parameters and locals.
 
 ## Arrays
 

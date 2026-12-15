@@ -1,4 +1,4 @@
-import type { AnalysisResult, HousingUnit, RemoteLink, VariableSymbol } from "../analysis/analyzer";
+import type { AnalysisResult, FunctionSymbol, HousingUnit, RemoteLink, VariableSymbol } from "../analysis/analyzer";
 import { error, type Diagnostic, type SourceSpan } from "../core/diagnostics";
 import { CONSTANT_SET, isDeviceName, isRegisterName, MATH_FUNCTION_ARITY } from "../ic10-metadata";
 import type { Expression, Statement, VariableDeclaration } from "../syntax/ast";
@@ -64,6 +64,10 @@ class Generator {
 	private readonly diagnostics: Diagnostic[] = [];
 	private readonly outputs: GeneratedOutput[] = [];
 	private readonly referenceSymbols = new Map<string, VariableSymbol>();
+	private readonly functionReferences = new Map<string, FunctionSymbol>();
+	private readonly functionLabels = new Map<FunctionSymbol, string>();
+	private readonly returnLabels = new Map<FunctionSymbol, string>();
+	private currentFunction?: FunctionSymbol;
 	private housing!: HousingUnit;
 	private lines: GeneratedLine[] = [];
 	private useAlias = false;
@@ -75,6 +79,8 @@ class Generator {
 		for (const reference of analysis.references) {
 			if (reference.symbol.kind === "variable") {
 				this.referenceSymbols.set(this.key(reference.span), reference.symbol);
+			} else if (reference.symbol.kind === "function") {
+				this.functionReferences.set(this.key(reference.span), reference.symbol);
 			}
 		}
 	}
@@ -87,8 +93,22 @@ class Generator {
 			this.useComments = this.hasDirective(housing, "comment");
 			this.labelId = 0;
 			this.loopStack.length = 0;
+			this.currentFunction = undefined;
+			this.functionLabels.clear();
+			this.returnLabels.clear();
+			for (const symbol of housing.functions.values()) {
+				this.functionLabels.set(symbol, this.label(`func_${symbol.name}`));
+				this.returnLabels.set(symbol, this.label(`return_${symbol.name}`));
+			}
 			if (housing.statement && this.useComments) this.emitGlobalComments();
 			this.emitStatements(housing.body);
+			if (housing.functions.size) {
+				const endLabel = this.label("program_end");
+				this.emit(`j ${endLabel}`, housing.span);
+				for (const symbol of housing.functions.values()) this.emitFunction(symbol);
+				this.emit(`${endLabel}:`, housing.span);
+				housing.needsStack = true;
+			}
 			if (housing.needsStack) {
 				this.lines.unshift({ text: `move sp ${housing.localSlots + housing.remoteSlots}`, span: housing.span });
 			}
@@ -241,11 +261,40 @@ class Generator {
 			case "ContinueStatement":
 				if (this.loopStack.length) this.emit(`j ${this.loopStack.at(-1)!.continueLabel}`, statement.span);
 				return;
+			case "FunctionDeclaration":
+				return;
+			case "ReturnStatement": {
+				if (!this.currentFunction) return;
+				if (statement.argument) this.emitInto(statement.argument, "r14");
+				else this.emit("move r14 0", statement.span);
+				this.emit(`j ${this.returnLabels.get(this.currentFunction)!}`, statement.span);
+				return;
+			}
 			case "RemoteStatement":
 			case "HousingStatement":
 			case "UseStatement":
 				return;
 		}
+	}
+
+	private emitFunction(symbol: FunctionSymbol): void {
+		this.currentFunction = symbol;
+		const declaration = symbol.declaration;
+		this.emit(`${this.functionLabels.get(symbol)!}:`, declaration.span);
+		this.emit("push ra", declaration.span);
+		const pinned = symbol.variables.filter((variable) => variable.pin);
+		for (const variable of pinned) {
+			if (variable.location?.kind === "register") this.emit(`push ${variable.location.register}`, variable.declaration.span);
+		}
+		this.emit("move r14 0", declaration.span);
+		this.emitStatements(declaration.body);
+		this.emit(`${this.returnLabels.get(symbol)!}:`, declaration.span);
+		for (const variable of [...pinned].reverse()) {
+			if (variable.location?.kind === "register") this.emit(`pop ${variable.location.register}`, variable.declaration.span);
+		}
+		this.emit("pop ra", declaration.span);
+		this.emit("j ra", declaration.span);
+		this.currentFunction = undefined;
 	}
 
 	private emitIf(statement: Extract<Statement, { kind: "IfStatement" }>): void {
@@ -595,6 +644,21 @@ class Generator {
 		}
 		if (expression.callee.kind !== "Identifier") return;
 		const name = expression.callee.name;
+		const functionSymbol = this.functionReferences.get(this.key(expression.callee.span));
+		if (functionSymbol) {
+			for (const [index, argument] of expression.arguments.entries()) {
+				const parameter = functionSymbol.parameters[index];
+				if (!parameter) continue;
+				this.emitInto(argument, "r14");
+				this.store(parameter, "r14", argument.span);
+			}
+			const returnLabel = this.label("call_return");
+			this.emit(`move ra ${returnLabel}`, expression.span);
+			this.emit(`j ${this.functionLabels.get(functionSymbol)!}`, expression.span);
+			this.emit(`${returnLabel}:`, expression.span);
+			if (target !== "r14") this.emit(`move ${target} r14`, expression.span);
+			return;
+		}
 		if (name === "HASH" || name === "STR") {
 			const argument = expression.arguments[0];
 			if (argument?.kind === "StringLiteral") this.emit(`move ${target} ${name}(${argument.raw})`, expression.span);
