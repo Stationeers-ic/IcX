@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.5] - 2026-12-16
+
+### Changed
+
+- Updated `@stationeers-ic/ic10` to 0.3.14
+
+### Fixed
+
+- Environment initialization preserves initial device and chip state through the updated IC10 emulator
+
 ## [0.1.4] - 2026-12-15
 
 ### Added
