@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.6] - 2026-12-18
+
+### Changed
+
+- Updated `@stationeers-ic/ic10` to 0.3.15 with the latest Stationeers devices, constants, items, and translations
+
 ## [0.1.5] - 2026-12-16
 
 ### Changed
