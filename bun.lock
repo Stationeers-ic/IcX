@@ -5,7 +5,7 @@
     "": {
       "name": "icx",
       "dependencies": {
-        "@stationeers-ic/ic10": "^0.3.16",
+        "@stationeers-ic/ic10": "^0.3.17",
         "json5": "^2.2.3",
         "vscode-languageserver": "^11.0.2",
         "vscode-languageserver-textdocument": "^1.0.16",
@@ -22,7 +22,7 @@
   "packages": {
     "@stationeers-ic/exact-ic10-math": ["@stationeers-ic/exact-ic10-math@1.1.3", "", {}, "sha512-8RuMuqbVM3urmF83wALv95rw0/1eatVyiAbXnLwzBm6ANSvs3cJ4AmgtppdZV8M7OlfxRBbkcSWt3dRtapsfjw=="],
 
-    "@stationeers-ic/ic10": ["@stationeers-ic/ic10@0.3.16", "", { "dependencies": { "@stationeers-ic/exact-ic10-math": "^1.1.3", "eventemitter3": "^5.0.4", "i18next": "^26.3.6", "uuid": "^14.0.1", "valibot": "^1.4.2" }, "peerDependencies": { "typescript": "^7.0.2" } }, "sha512-i+b/4WtT4J58DQq6e/GYzV/+1KklnGuDrZX104lil66d9D8zVPMSW9rwP5oUd3QpxDjnLYpIJkooe969mNXTqA=="],
+    "@stationeers-ic/ic10": ["@stationeers-ic/ic10@0.3.17", "", { "dependencies": { "@stationeers-ic/exact-ic10-math": "^1.1.3", "eventemitter3": "^5.0.4", "i18next": "^26.3.6", "uuid": "^14.0.1", "valibot": "^1.4.2" }, "peerDependencies": { "typescript": "^7.0.2" } }, "sha512-ijjgR1lIHA0i3qlQ9M1kFZYRYJAba1wZxIsdHbIdHj/UoKUIGPMsOrOw2WKOKzonzVjhFk9AibYPazW8hOwQ9A=="],
 
     "@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
 

@@ -28,7 +28,7 @@ import {
   type SymbolReference,
 } from "../analysis/analyzer";
 import type { CompileResult } from "../compiler";
-import { CONSTANT_NAMES, INSTRUCTION_SET, isDeviceName, LOGIC_NAMES } from "../ic10-metadata";
+import { CONSTANT_NAMES, INSTRUCTION_SET, isDeviceName, isRegisterName, LOGIC_NAMES } from "../ic10-metadata";
 import {
   getDeviceDefinition,
   getDevicePrefabNames,
@@ -103,7 +103,23 @@ const providerText = {
     debugNoCodegen: "Не создаёт инструкций IC10. Массивы выводятся списком, а shared-значения отмечаются housing.",
   },
 } as const;
-const tokenTypes = ["keyword", "variable", "function", "property", "number", "comment", "string", "operator", "type"];
+const tokenTypes = [
+  "keyword",
+  "variable",
+  "function",
+  "property",
+  "number",
+  "comment",
+  "string",
+  "operator",
+  "type",
+  "register",
+  "device",
+  "constant",
+  "registerAlias",
+  "deviceAlias",
+  "builtin",
+];
 const tokenModifiers = ["declaration", "definition", "readonly", "writeonly", "deprecated"];
 
 export const semanticTokensLegend = { tokenTypes, tokenModifiers };
@@ -545,7 +561,8 @@ export function semanticTokens(document: TextDocument, result: CompileResult): {
         const offset = sourceOffset + match.index;
         const reference = findReferenceAt(result.analysis, offset);
         const before = text.slice(0, match.index).trimEnd();
-        if (value === "batch") type = tokenTypes.indexOf("function");
+        if (/^(?:HASH|STR)$/.test(value)) type = tokenTypes.indexOf("builtin");
+        else if (value === "batch" || INSTRUCTION_SET.has(value.toLowerCase())) type = tokenTypes.indexOf("function");
         else if (keywords.includes(value)) type = tokenTypes.indexOf("keyword");
         else if (reference?.symbol.kind === "variable") {
           type = tokenTypes.indexOf("variable");
@@ -553,15 +570,21 @@ export function semanticTokens(document: TextDocument, result: CompileResult): {
         } else if (reference?.symbol.kind === "function") {
           type = tokenTypes.indexOf("function");
           if (reference.symbol.declaration.name.span.start === offset) modifier = 1;
-        } else if (reference?.symbol.kind === "alias") type = tokenTypes.indexOf("type");
-        else if (reference?.symbol.kind === "define") {
-          type = tokenTypes.indexOf("number");
+        } else if (reference?.symbol.kind === "alias") {
+          type = isRegisterName(reference.symbol.target)
+            ? tokenTypes.indexOf("registerAlias")
+            : isDeviceName(reference.symbol.target)
+              ? tokenTypes.indexOf("deviceAlias")
+              : tokenTypes.indexOf("type");
+          if (reference.symbol.span.start === offset) modifier = 1;
+        } else if (reference?.symbol.kind === "define") {
+          type = tokenTypes.indexOf("constant");
           if (reference.symbol.declaration?.name.span.start === offset) modifier = 1;
         } else if (before.endsWith(".")) {
           type = tokenTypes.indexOf("property");
           modifier = propertyTokenModifiers(result, offset);
-        } else if (INSTRUCTION_SET.has(value.toLowerCase())) type = tokenTypes.indexOf("function");
-        else if (isDeviceName(value)) type = tokenTypes.indexOf("type");
+        } else if (isRegisterName(value)) type = tokenTypes.indexOf("register");
+        else if (isDeviceName(value)) type = tokenTypes.indexOf("device");
         else type = tokenTypes.indexOf("variable");
       } else type = tokenTypes.indexOf("operator");
       if (type >= 0) builder.push(line, match.index, value.length, type, modifier);

@@ -10,6 +10,7 @@ import {
   references,
   rename,
   semanticTokens,
+  semanticTokensLegend,
   toLspDiagnostics,
 } from "../src/lsp/providers";
 
@@ -19,6 +20,22 @@ async function setup() {
   const document = TextDocument.create("file:///test.icx", "icx", 1, source);
   const result = await compile(source);
   return { document, result };
+}
+
+function decodedTokens(document: TextDocument, data: number[]) {
+  const lines = document.getText().split("\n");
+  const tokens: { value: string; type: string }[] = [];
+  let line = 0;
+  let character = 0;
+  for (let index = 0; index < data.length; index += 5) {
+    line += data[index]!;
+    character = data[index] === 0 ? character + data[index + 1]! : data[index + 1]!;
+    tokens.push({
+      value: lines[line]!.slice(character, character + data[index + 2]!),
+      type: semanticTokensLegend.tokenTypes[data[index + 3]!]!,
+    });
+  }
+  return tokens;
 }
 
 describe("LSP providers", () => {
@@ -51,6 +68,30 @@ describe("LSP providers", () => {
     expect(documentSymbols(document, result).some((symbol) => symbol.name === "value")).toBeTrue();
     expect(toLspDiagnostics(document, result)).toEqual([]);
     expect(semanticTokens(document, result).data.length).toBeGreaterThan(0);
+  });
+
+  test("semantic tokens используют типы IC10 для общих конструкций", async () => {
+    const sharedSource = `const furnaceHash = HASH("Furnace")
+const packedText = STR("Hello")
+alias furnace d0
+sbn furnaceHash HASH("StructureCircuitHousingCompact") furnace On 1
+add r0 r0 1`;
+    const document = TextDocument.create("file:///highlighting.icx", "icx", 1, sharedSource);
+    const result = await compile(sharedSource);
+    const tokens = decodedTokens(document, semanticTokens(document, result).data);
+
+    expect(tokens).toContainEqual({ value: "const", type: "keyword" });
+    expect(tokens).toContainEqual({ value: "furnaceHash", type: "constant" });
+    expect(tokens).toContainEqual({ value: "alias", type: "function" });
+    expect(tokens).toContainEqual({ value: "furnace", type: "deviceAlias" });
+    expect(tokens).toContainEqual({ value: "d0", type: "device" });
+    expect(tokens).toContainEqual({ value: "sbn", type: "function" });
+    expect(tokens).toContainEqual({ value: "r0", type: "register" });
+    expect(tokens).toContainEqual({ value: "HASH", type: "builtin" });
+    expect(tokens).toContainEqual({ value: "STR", type: "builtin" });
+    expect(tokens).toContainEqual({ value: '"Furnace"', type: "string" });
+    expect(tokens).toContainEqual({ value: '"Hello"', type: "string" });
+    expect(tokens).toContainEqual({ value: '"StructureCircuitHousingCompact"', type: "string" });
   });
 
   test("quick fixes добавляют LogicType и исправляют опечатки", async () => {

@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.8] - 2026-12-19
+
+### Added
+
+- Batch device reads and writes through `batch()`, including named-device selection, aggregation modes, and numeric expressions
+- Completion for prefab and device names inside `HASH()` and quick fixes for missing `LogicType.` prefixes and close typos
+- Semantic token types for registers, devices, aliases, constants, and `HASH`/`STR` builtins
+
+### Changed
+
+- Debug output statements now use `debug.log`, `debug.warn`, and `debug.error`; `console` remains available as a device alias
+- Multiple output directives can be combined in one `use` statement and are formatted in canonical order
+- Updated `@stationeers-ic/ic10` to 0.3.17
+
 ## [0.1.7] - 2026-12-19
 
 ### Changed
