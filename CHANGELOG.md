@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.7] - 2026-12-19
+
+### Changed
+
+- Build the library, CLI, and language server with Bun 1.5 library mode and publish the generated `dist` package
+- Replace TypeScript build commands with Bun linting, formatting, and type checking
+- Updated `@stationeers-ic/ic10` to 0.3.16
+
 ## [0.1.6] - 2026-12-18
 
 ### Changed
