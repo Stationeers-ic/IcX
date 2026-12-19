@@ -2,13 +2,7 @@ import { i18n, Languages, ValidateIc10Runner } from "@stationeers-ic/ic10";
 import { analyzeAst, type AnalysisResult } from "./analysis/analyzer";
 import { allocateVariables } from "./backend/allocator";
 import { generateIc10, type GeneratedOutput } from "./backend/generator";
-import {
-  error,
-  localizeDiagnostics,
-  warning,
-  type Diagnostic,
-  type DiagnosticSeverity,
-} from "./core/diagnostics";
+import { error, localizeDiagnostics, warning, type Diagnostic, type DiagnosticSeverity } from "./core/diagnostics";
 import { normalizeIc10Locale } from "./lsp/ic10-shared";
 import { STATIONEERS_GAME_LIMITS, type TargetLimits } from "./core/target";
 import type { IcxEnvironment } from "./environment";
@@ -35,25 +29,14 @@ export function analyze(
   options: Pick<CompileOptions, "environment" | "sourceName" | "locale"> = {},
 ): AnalysisResult {
   const { ast, diagnostics } = parse(source);
-  const result = analyzeAst(
-    ast,
-    diagnostics,
-    options.environment,
-    sourceHousingName(options.sourceName),
-  );
+  const result = analyzeAst(ast, diagnostics, options.environment, sourceHousingName(options.sourceName));
   return {
     ...result,
-    diagnostics: localizeDiagnostics(
-      result.diagnostics,
-      normalizeIc10Locale(options.locale),
-    ),
+    diagnostics: localizeDiagnostics(result.diagnostics, normalizeIc10Locale(options.locale)),
   };
 }
 
-export async function compile(
-  source: string,
-  options: CompileOptions = {},
-): Promise<CompileResult> {
+export async function compile(source: string, options: CompileOptions = {}): Promise<CompileResult> {
   const locale = normalizeIc10Locale(options.locale);
   const analysis = analyze(source, { ...options, locale: "en" });
   const diagnostics = [...analysis.diagnostics];
@@ -88,18 +71,15 @@ export async function compile(
         const mapped = output.sourceMap[line];
         const sourceSpan = mapped
           ? { start: mapped.sourceStart, end: mapped.sourceEnd }
-          : (analysis.housings.find((housing) => housing.name === output.name)
-              ?.span ?? { start: 0, end: source.length });
+          : (analysis.housings.find((housing) => housing.name === output.name)?.span ?? {
+              start: 0,
+              end: source.length,
+            });
         const severity: DiagnosticSeverity =
-          validationError.severity === "warning" ||
-          validationError.severity === "weak"
-            ? "warning"
-            : "error";
+          validationError.severity === "warning" || validationError.severity === "weak" ? "warning" : "error";
         const diagnostic = {
           code: `IC10.${validationError.code || "VALIDATION"}`,
-          message:
-            validationError.message ||
-            (locale === "ru" ? "Ошибка IC10" : "IC10 validation error"),
+          message: validationError.message || (locale === "ru" ? "Ошибка IC10" : "IC10 validation error"),
           severity,
           span: sourceSpan,
           housing: output.name,
@@ -120,11 +100,7 @@ function sourceHousingName(sourceName?: string): string {
   return (extension > 0 ? fileName.slice(0, extension) : fileName) || "Main";
 }
 
-function checkLimits(
-  output: GeneratedOutput,
-  limits: TargetLimits,
-  diagnostics: Diagnostic[],
-): void {
+function checkLimits(output: GeneratedOutput, limits: TargetLimits, diagnostics: Diagnostic[]): void {
   const sourceSpan = output.sourceMap[0]
     ? {
         start: output.sourceMap[0].sourceStart,
@@ -153,17 +129,10 @@ function checkLimits(
       );
     }
   });
-  const bytes = new TextEncoder().encode(
-    output.code.replace(/\n/g, "\r\n"),
-  ).length;
+  const bytes = new TextEncoder().encode(output.code.replace(/\n/g, "\r\n")).length;
   if (bytes > limits.maxBytes) {
     diagnostics.push(
-      error(
-        "ICX503",
-        `${output.name}: ${bytes} байт при пределе ${limits.maxBytes}`,
-        sourceSpan,
-        output.name,
-      ),
+      error("ICX503", `${output.name}: ${bytes} байт при пределе ${limits.maxBytes}`, sourceSpan, output.name),
     );
   }
   if (output.lines.length >= limits.maxLines - 8) {

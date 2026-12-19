@@ -380,12 +380,12 @@ The exchange works as follows:
 
 The compiler assigns `ready`, `command`, and `response` to cells `0`, `1`, and `2`. The important generated operations are:
 
-| IcX operation | Generated IC10 |
-| --- | --- |
-| `Main`: `Storage.command = 20` | `move r14 20` + `put d5 1 r14` |
-| `Main`: `var received = Storage.response` | `get r0 d5 2` |
-| `Storage`: read local `command` | `get r14 db 1` |
-| `Storage`: write local `response` | `poke 2 r14` |
+| IcX operation                             | Generated IC10                 |
+| ----------------------------------------- | ------------------------------ |
+| `Main`: `Storage.command = 20`            | `move r14 20` + `put d5 1 r14` |
+| `Main`: `var received = Storage.response` | `get r0 d5 2`                  |
+| `Storage`: read local `command`           | `get r14 db 1`                 |
+| `Storage`: write local `response`         | `poke 2 r14`                   |
 
 Registers can differ after allocation, but the owning housing always uses local memory and the client uses the port from its `remote` declaration.
 

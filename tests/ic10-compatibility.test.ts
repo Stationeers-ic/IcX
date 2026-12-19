@@ -13,8 +13,7 @@ function operand(example: string, name: string, index: number): string {
   if (name === "logicSlotType") return "Quantity";
   if (name === "batchMode") return "Sum";
   if (name === "reagentMode") return "TotalContents";
-  if (name === "deviceHash" || name === "nameHash" || name === "reagentHash")
-    return `HASH("${name}")`;
+  if (name === "deviceHash" || name === "nameHash" || name === "reagentHash") return `HASH("${name}")`;
   if (name === "int") return "1";
   const alternatives = name.split("|");
   if (alternatives.includes("d?")) return "d0";
@@ -42,11 +41,7 @@ describe("IC10 compatibility", () => {
       const parsed = parse(source);
       expect(parsed.ast.body[0]?.kind).toBe("RawStatement");
       const result = await compile(source, { validate: false, locale: "en" });
-      expect(
-        result.diagnostics.filter(
-          (diagnostic) => diagnostic.severity === "error",
-        ),
-      ).toEqual([]);
+      expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);
     });
   }
 
@@ -54,11 +49,7 @@ describe("IC10 compatibility", () => {
     const source =
       "define LIMIT 10\nalias Sensor d0\nmain:\nmove r0 0\nl r1 Sensor Pressure\nadd r0 r0 1\nblt r0 LIMIT main\nyield";
     const result = await compile(source, { locale: "en" });
-    expect(
-      result.diagnostics.filter(
-        (diagnostic) => diagnostic.severity === "error",
-      ),
-    ).toEqual([]);
+    expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);
     expect(result.outputs[0]?.code).toBe(
       "define LIMIT 10\nmain:\nmove r0 0\nl r1 d0 Pressure\nadd r0 r0 1\nblt r0 LIMIT main\nyield",
     );

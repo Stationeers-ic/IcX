@@ -42,53 +42,25 @@ function diagnostic(
   };
 }
 
-export function localizeDiagnostic(
-  diagnostic: Diagnostic,
-  locale: Ic10Locale,
-): Diagnostic {
+export function localizeDiagnostic(diagnostic: Diagnostic, locale: Ic10Locale): Diagnostic {
   return {
     ...diagnostic,
-    message: localizeDiagnosticMessage(
-      locale,
-      diagnostic.code,
-      diagnostic.message,
-      diagnostic,
-    ),
+    message: localizeDiagnosticMessage(locale, diagnostic.code, diagnostic.message, diagnostic),
   };
 }
 
-export function localizeDiagnostics(
-  diagnostics: Diagnostic[],
-  locale: Ic10Locale,
-): Diagnostic[] {
-  return diagnostics.map((diagnostic) =>
-    localizeDiagnostic(diagnostic, locale),
-  );
+export function localizeDiagnostics(diagnostics: Diagnostic[], locale: Ic10Locale): Diagnostic[] {
+  return diagnostics.map((diagnostic) => localizeDiagnostic(diagnostic, locale));
 }
 
-export function error(
-  code: string,
-  message: string,
-  sourceSpan: SourceSpan,
-  housing?: string,
-): Diagnostic {
+export function error(code: string, message: string, sourceSpan: SourceSpan, housing?: string): Diagnostic {
   return diagnostic("error", code, message, sourceSpan, housing);
 }
 
-export function warning(
-  code: string,
-  message: string,
-  sourceSpan: SourceSpan,
-  housing?: string,
-): Diagnostic {
+export function warning(code: string, message: string, sourceSpan: SourceSpan, housing?: string): Diagnostic {
   return diagnostic("warning", code, message, sourceSpan, housing);
 }
 
-export function information(
-  code: string,
-  message: string,
-  sourceSpan: SourceSpan,
-  housing?: string,
-): Diagnostic {
+export function information(code: string, message: string, sourceSpan: SourceSpan, housing?: string): Diagnostic {
   return diagnostic("information", code, message, sourceSpan, housing);
 }

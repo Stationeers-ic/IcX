@@ -18,8 +18,7 @@ async function main(): Promise<void> {
   const args = parseArguments(process.argv.slice(2));
   if (args.command !== "compile" || !args.input) {
     printUsage(args.locale);
-    process.exitCode =
-      args.command === "help" || args.command === "--help" ? 0 : 1;
+    process.exitCode = args.command === "help" || args.command === "--help" ? 0 : 1;
     return;
   }
   const input = path.resolve(args.input);
@@ -29,25 +28,16 @@ async function main(): Promise<void> {
     sourceName: path.basename(input, path.extname(input)),
     locale: args.locale,
   });
-  for (const diagnostic of result.diagnostics)
-    printDiagnostic(input, source, diagnostic);
-  if (
-    result.diagnostics.some((diagnostic) => diagnostic.severity === "error")
-  ) {
+  for (const diagnostic of result.diagnostics) printDiagnostic(input, source, diagnostic);
+  if (result.diagnostics.some((diagnostic) => diagnostic.severity === "error")) {
     process.exitCode = 1;
     return;
   }
   const outDir = path.resolve(args.outDir);
   await mkdir(outDir, { recursive: true });
-  const selected = args.housing
-    ? result.outputs.filter((output) => output.name === args.housing)
-    : result.outputs;
+  const selected = args.housing ? result.outputs.filter((output) => output.name === args.housing) : result.outputs;
   if (args.housing && selected.length === 0) {
-    console.error(
-      args.locale === "ru"
-        ? `Housing ${args.housing} не найден`
-        : `Housing ${args.housing} was not found`,
-    );
+    console.error(args.locale === "ru" ? `Housing ${args.housing} не найден` : `Housing ${args.housing} was not found`);
     process.exitCode = 1;
     return;
   }
@@ -61,18 +51,10 @@ async function main(): Promise<void> {
     })),
   };
   for (const output of selected) {
-    await writeFile(
-      path.join(outDir, output.fileName),
-      `${output.code}\n`,
-      "utf8",
-    );
+    await writeFile(path.join(outDir, output.fileName), `${output.code}\n`, "utf8");
     console.log(`${output.name}: ${path.join(outDir, output.fileName)}`);
   }
-  await writeFile(
-    path.join(outDir, "manifest.json"),
-    `${JSON.stringify(manifest, null, 2)}\n`,
-    "utf8",
-  );
+  await writeFile(path.join(outDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 }
 
 function parseArguments(argv: string[]): CliArguments {
@@ -85,21 +67,15 @@ function parseArguments(argv: string[]): CliArguments {
   };
   for (let i = 2; i < argv.length; i++) {
     const argument = argv[i];
-    if (argument === "--out-dir" || argument === "-o")
-      result.outDir = argv[++i] ?? result.outDir;
+    if (argument === "--out-dir" || argument === "-o") result.outDir = argv[++i] ?? result.outDir;
     else if (argument === "--housing") result.housing = argv[++i];
     else if (argument === "--no-validate") result.validate = false;
-    else if (argument === "--lang")
-      result.locale = argv[++i]?.toLowerCase().startsWith("ru") ? "ru" : "en";
+    else if (argument === "--lang") result.locale = argv[++i]?.toLowerCase().startsWith("ru") ? "ru" : "en";
   }
   return result;
 }
 
-function printDiagnostic(
-  fileName: string,
-  source: string,
-  diagnostic: Diagnostic,
-): void {
+function printDiagnostic(fileName: string, source: string, diagnostic: Diagnostic): void {
   const start = positionAt(source, diagnostic.span.start);
   const housing = diagnostic.housing ? ` [${diagnostic.housing}]` : "";
   console.error(
@@ -107,10 +83,7 @@ function printDiagnostic(
   );
 }
 
-function positionAt(
-  source: string,
-  offset: number,
-): { line: number; character: number } {
+function positionAt(source: string, offset: number): { line: number; character: number } {
   const before = source.slice(0, Math.max(0, Math.min(offset, source.length)));
   const lines = before.split(/\r\n|\n|\r/);
   return { line: lines.length - 1, character: lines.at(-1)?.length ?? 0 };

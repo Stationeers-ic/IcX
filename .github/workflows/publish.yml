@@ -83,6 +83,7 @@ jobs:
           token: ${{ secrets.NPM_TOKEN }}
           registry: https://registry.npmjs.org
           access: public
+          package: ./dist
 
       - name: Show npm publication result
         run: echo "Published package ID = ${{ steps.npm_publish.outputs.id }}"

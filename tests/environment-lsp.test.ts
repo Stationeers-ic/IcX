@@ -20,12 +20,7 @@ const environment = environmentFromData({
 });
 
 async function setup(source: string) {
-  const document = TextDocument.create(
-    "file:///environment.icx",
-    "icx",
-    1,
-    source,
-  );
+  const document = TextDocument.create("file:///environment.icx", "icx", 1, source);
   return { document, result: await compile(source, { environment }) };
 }
 
@@ -33,16 +28,8 @@ describe("environment-aware LSP providers", () => {
   test("completion показывает только реальные свойства и их права", async () => {
     const { document, result } = await setup("d0.");
     const items = completions(document, { line: 0, character: 3 }, result);
-    expect(
-      items.some(
-        (item) => item.label === "On" && item.detail?.includes("Read | Write"),
-      ),
-    ).toBeTrue();
-    expect(
-      items.some(
-        (item) => item.label === "Error" && item.detail?.includes("Read"),
-      ),
-    ).toBeTrue();
+    expect(items.some((item) => item.label === "On" && item.detail?.includes("Read | Write"))).toBeTrue();
+    expect(items.some((item) => item.label === "Error" && item.detail?.includes("Read"))).toBeTrue();
     expect(items.some((item) => item.label === "Pressure")).toBeFalse();
   });
 
@@ -56,22 +43,17 @@ describe("environment-aware LSP providers", () => {
   });
 
   test("semantic tokens отмечают readonly и неподдерживаемые свойства", async () => {
-    const { document, result } = await setup(
-      "var value = d0.Error\nd0.Pressure = 1",
-    );
+    const { document, result } = await setup("var value = d0.Error\nd0.Pressure = 1");
     const tokens = semanticTokens(document, result).data;
     let line = 0;
     let character = 0;
     const modifiers = new Map<string, number>();
+    const documentLines = document.getText().split("\n");
     for (let i = 0; i < tokens.length; i += 5) {
       line += tokens[i]!;
       character = tokens[i] === 0 ? character + tokens[i + 1]! : tokens[i + 1]!;
-      const text = document
-        .getText()
-        .split("\n")
-        [line]?.slice(character, character + tokens[i + 2]!);
-      if (text === "Error" || text === "Pressure")
-        modifiers.set(text, tokens[i + 4]!);
+      const text = documentLines[line]?.slice(character, character + tokens[i + 2]!);
+      if (text === "Error" || text === "Pressure") modifiers.set(text, tokens[i + 4]!);
     }
     expect(modifiers.get("Error")! & 4).toBe(4);
     expect(modifiers.get("Pressure")! & 16).toBe(16);

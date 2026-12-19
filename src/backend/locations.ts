@@ -1,15 +1,15 @@
 import type { HousingUnit } from "../analysis/analyzer";
 
 export interface RegisterLocation {
-	kind: "register";
-	register: string;
+  kind: "register";
+  register: string;
 }
 
 export interface MemoryLocation {
-	kind: "memory";
-	address: number;
-	provider: HousingUnit;
-	device?: string;
+  kind: "memory";
+  address: number;
+  provider: HousingUnit;
+  device?: string;
 }
 
 export type VariableLocation = RegisterLocation | MemoryLocation;

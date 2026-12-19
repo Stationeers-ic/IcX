@@ -23,13 +23,7 @@ function fixed(code: string, key: string, en: string, ru: string): void {
   rules.push({ code, key, en, ru, pattern: new RegExp(`^${escape(ru)}$`) });
 }
 
-function dynamic(
-  code: string,
-  key: string,
-  en: string,
-  ru: string,
-  pattern: string,
-): void {
+function dynamic(code: string, key: string, en: string, ru: string, pattern: string): void {
   rules.push({ code, key, en, ru, pattern: new RegExp(`^${pattern}$`) });
 }
 
@@ -46,19 +40,9 @@ dynamic(
   "Неожиданное закрытие блока: {code}",
   "Неожиданное закрытие блока: (?<code>.*)",
 );
-fixed(
-  "ICX002",
-  "parser.unclosedIf",
-  "The if block is not closed",
-  "Блок if не закрыт",
-);
+fixed("ICX002", "parser.unclosedIf", "The if block is not closed", "Блок if не закрыт");
 fixed("ICX002", "parser.expectedBrace", "Expected }", "Ожидалась }");
-fixed(
-  "ICX002",
-  "parser.invalidIfEnd",
-  "Invalid if block terminator",
-  "Некорректное окончание блока if",
-);
+fixed("ICX002", "parser.invalidIfEnd", "Invalid if block terminator", "Некорректное окончание блока if");
 dynamic(
   "ICX002",
   "parser.unclosedNamedBlock",
@@ -79,18 +63,8 @@ fixed(
   "for expects: initialization; condition; update or item in [reverse] array",
   "for ожидает: инициализация; условие; шаг или item in [reverse] array",
 );
-fixed(
-  "ICX004",
-  "parser.housingSyntax",
-  "Expected housing Name { ... }",
-  "Ожидается housing Name { ... }",
-);
-fixed(
-  "ICX005",
-  "parser.remoteSyntax",
-  "Expected remote Housing via dN",
-  "Ожидается remote Housing via dN",
-);
+fixed("ICX004", "parser.housingSyntax", "Expected housing Name { ... }", "Ожидается housing Name { ... }");
+fixed("ICX005", "parser.remoteSyntax", "Expected remote Housing via dN", "Ожидается remote Housing via dN");
 fixed(
   "ICX006",
   "parser.variableSyntax",
@@ -144,12 +118,7 @@ dynamic(
   "Ожидалось выражение, получено {token}",
   "Ожидалось выражение, получено (?<token>.*)",
 );
-fixed(
-  "ICX105",
-  "parser.expectedProperty",
-  "Expected a property name after .",
-  "После . ожидается имя свойства",
-);
+fixed("ICX105", "parser.expectedProperty", "Expected a property name after .", "После . ожидается имя свойства");
 fixed("ICX106", "parser.expectedBracket", "Expected ]", "Ожидалась ]");
 
 fixed(
@@ -179,12 +148,7 @@ dynamic(
   "{name} допустим только внутри цикла",
   "(?<name>break|continue) допустим только внутри цикла",
 );
-fixed(
-  "ICX205",
-  "analysis.nestedHousing",
-  "Housing blocks cannot be nested",
-  "Housing не может быть вложенным",
-);
+fixed("ICX205", "analysis.nestedHousing", "Housing blocks cannot be nested", "Housing не может быть вложенным");
 dynamic(
   "ICX206",
   "analysis.unknownName",
@@ -232,12 +196,7 @@ fixed(
   "A device command does not return a value; use device.Property to read",
   "Команда устройства не возвращает значение; используйте device.Property для чтения",
 );
-fixed(
-  "ICX213",
-  "analysis.unsupportedCall",
-  "This call is not supported",
-  "Такой вызов не поддерживается",
-);
+fixed("ICX213", "analysis.unsupportedCall", "This call is not supported", "Такой вызов не поддерживается");
 dynamic(
   "ICX214",
   "analysis.unknownAssignment",
@@ -289,12 +248,7 @@ fixed(
   "remote via expects d0–d5 or a known device alias",
   "remote via ожидает d0–d5 или известный alias устройства",
 );
-fixed(
-  "ICX222",
-  "analysis.cyclicRemote",
-  "Cyclic remote-memory dependency",
-  "Циклическая зависимость remote-памяти",
-);
+fixed("ICX222", "analysis.cyclicRemote", "Cyclic remote-memory dependency", "Циклическая зависимость remote-памяти");
 dynamic(
   "ICX226",
   "analysis.functionArity",
@@ -447,12 +401,7 @@ fixed(
   "An array resides in memory and cannot be pinned to a register",
   "Массив размещается в памяти и не может закрепляться за регистром",
 );
-fixed(
-  "ICX252",
-  "analysis.sharedArray",
-  "shared var does not support arrays",
-  "shared var не поддерживает массивы",
-);
+fixed("ICX252", "analysis.sharedArray", "shared var does not support arrays", "shared var не поддерживает массивы");
 dynamic(
   "ICX253",
   "analysis.forOfNotArray",
@@ -695,13 +644,8 @@ dynamic(
   "(?<name>.*): осталось (?<count>\\d+) строк IC10",
 );
 
-export function describeDiagnosticMessage(
-  code: string,
-  message: string,
-): DiagnosticDescription {
-  const rule = rules.find(
-    (candidate) => candidate.code === code && candidate.pattern.test(message),
-  );
+export function describeDiagnosticMessage(code: string, message: string): DiagnosticDescription {
+  const rule = rules.find((candidate) => candidate.code === code && candidate.pattern.test(message));
   if (!rule) return { messageKey: `unmapped.${code}`, params: { message } };
   return {
     messageKey: rule.key,
@@ -715,24 +659,15 @@ export function localizeDiagnosticMessage(
   originalMessage: string,
   description?: DiagnosticDescription,
 ): string {
-  const resolved =
-    description ?? describeDiagnosticMessage(code, originalMessage);
+  const resolved = description ?? describeDiagnosticMessage(code, originalMessage);
   const rule = rules.find((candidate) => candidate.key === resolved.messageKey);
   if (!rule) return originalMessage;
   return rule[locale].replace(/\{(\w+)\}/g, (placeholder, name: string) => {
     let value = resolved.params[name];
-    if (locale === "en" && name === "value")
-      value =
-        value === "истинно" ? "true" : value === "ложно" ? "false" : value;
+    if (locale === "en" && name === "value") value = value === "истинно" ? "true" : value === "ложно" ? "false" : value;
     if (locale === "en" && name === "operation")
-      value =
-        value === "Деление"
-          ? "Division"
-          : value === "Модуль"
-            ? "Modulo"
-            : value;
-    if (locale === "en" && name === "suggestion" && value)
-      value = value.replace("; возможно, ", "; did you mean ");
+      value = value === "Деление" ? "Division" : value === "Модуль" ? "Modulo" : value;
+    if (locale === "en" && name === "suggestion" && value) value = value.replace("; возможно, ", "; did you mean ");
     return value ?? placeholder;
   });
 }
