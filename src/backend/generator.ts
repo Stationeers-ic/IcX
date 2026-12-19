@@ -7,6 +7,7 @@ import type {
   VariableSymbol,
 } from "../analysis/analyzer";
 import { error, type Diagnostic, type SourceSpan } from "../core/diagnostics";
+import { batchMethodCall, type BatchMethodCall } from "../core/batch";
 import { CONSTANT_SET, isDeviceName, isRegisterName, MATH_FUNCTION_ARITY } from "../ic10-metadata";
 import type { Expression, Statement } from "../syntax/ast";
 import { SCRATCH_REGISTERS } from "./locations";
@@ -27,6 +28,7 @@ export interface IcxConsoleEvent {
   outputLine: number;
   span: SourceSpan;
   arguments: Expression[];
+  constants: Record<string, string>;
 }
 
 export interface GeneratedOutput {
@@ -372,9 +374,15 @@ class Generator {
     }
     if (expression.kind === "CallExpression" && expression.callee.kind === "MemberExpression") {
       const member = expression.callee;
+      const batch = batchMethodCall(expression);
+      if (batch) {
+        if (batch.method.name === "read") this.emitBatchRead(batch, "r14");
+        if (batch.method.name === "write") this.emitBatchWrite(batch);
+        return;
+      }
       if (
         member.object.kind === "Identifier" &&
-        member.object.name === "console" &&
+        member.object.name === "debug" &&
         ["log", "warn", "error"].includes(member.property.name)
       ) {
         this.consoleEvents.push({
@@ -382,6 +390,12 @@ class Generator {
           outputLine: this.lines.length,
           span: expression.span,
           arguments: expression.arguments,
+          constants: Object.fromEntries(
+            [...this.analysis.globalDefines.values(), ...this.housing.defines.values()].map((symbol) => [
+              symbol.name,
+              symbol.value,
+            ]),
+          ),
         });
         return;
       }
@@ -708,7 +722,93 @@ class Generator {
     return "r14";
   }
 
+  private emitBatchRead(batch: BatchMethodCall, target: string): void {
+    const [mode, logic] = batch.expression.arguments;
+    if (!mode || !logic) return;
+    const opcode = batch.target.arguments.length === 2 ? "lbn" : "lb";
+    this.emitBatchInstruction(batch, [...batch.target.arguments, logic, mode], target, (operands) =>
+      this.emit(`${opcode} ${target} ${operands.join(" ")}`, batch.expression.span),
+    );
+  }
+
+  private emitBatchWrite(batch: BatchMethodCall): void {
+    const [logic, value] = batch.expression.arguments;
+    if (!logic || !value) return;
+    const opcode = batch.target.arguments.length === 2 ? "sbn" : "sb";
+    this.emitBatchInstruction(batch, [...batch.target.arguments, logic, value], undefined, (operands) =>
+      this.emit(`${opcode} ${operands.join(" ")}`, batch.expression.span),
+    );
+  }
+
+  private emitBatchInstruction(
+    batch: BatchMethodCall,
+    expressions: Expression[],
+    resultTarget: string | undefined,
+    emitInstruction: (operands: string[]) => void,
+  ): void {
+    const operands = expressions.map((expression) => this.batchDirectOperand(expression));
+    const indirect = expressions.flatMap((expression, index) => (operands[index] ? [] : [{ expression, index }]));
+    const scratch = ["r12", "r13", "r14", "r15"].slice(0, indirect.length);
+    if (scratch.length) this.housing.needsStack = true;
+    for (const register of scratch) this.emit(`push ${register}`, batch.expression.span);
+    for (const { expression } of indirect) {
+      this.emitInto(expression, "r14");
+      this.emit("push r14", expression.span);
+    }
+    for (let index = indirect.length - 1; index >= 0; index--) {
+      const register = scratch[index]!;
+      operands[indirect[index]!.index] = register;
+      this.emit(`pop ${register}`, batch.expression.span);
+    }
+    emitInstruction(operands.map((operand) => operand ?? "0"));
+    for (const register of [...scratch].reverse()) {
+      const restore = register === resultTarget ? (resultTarget === "r14" ? "r15" : "r14") : register;
+      this.emit(`pop ${restore}`, batch.expression.span);
+    }
+  }
+
+  private batchDirectOperand(expression: Expression): string | undefined {
+    switch (expression.kind) {
+      case "StringLiteral":
+        return `HASH(${expression.raw})`;
+      case "NumberLiteral":
+        return expression.raw;
+      case "BooleanLiteral":
+        return expression.value ? "1" : "0";
+      case "Identifier": {
+        const variable = this.referenceSymbols.get(this.key(expression.span));
+        if (variable) return variable.location?.kind === "register" ? variable.location.register : undefined;
+        const define = this.defineReferences.get(this.key(expression.span));
+        if (define) return define.declaration && !this.useDefines ? define.value : define.name;
+        return expression.name;
+      }
+      case "MemberExpression": {
+        const constant = this.constantName(expression);
+        if (constant) return constant;
+        const shared = this.referenceSymbols.get(this.key(expression.property.span));
+        return shared?.location?.kind === "register" ? shared.location.register : undefined;
+      }
+      case "CallExpression":
+        if (
+          expression.callee.kind === "Identifier" &&
+          (expression.callee.name === "HASH" || expression.callee.name === "STR") &&
+          expression.arguments[0]?.kind === "StringLiteral"
+        ) {
+          return `${expression.callee.name}(${expression.arguments[0].raw})`;
+        }
+        return undefined;
+      default:
+        return undefined;
+    }
+  }
+
   private emitCall(expression: Extract<Expression, { kind: "CallExpression" }>, target: string): void {
+    const batch = batchMethodCall(expression);
+    if (batch) {
+      if (batch.method.name === "read") this.emitBatchRead(batch, target);
+      else this.emit(`move ${target} 0`, expression.span);
+      return;
+    }
     if (expression.callee.kind === "MemberExpression") {
       this.diagnostics.push(
         error("ICX403", "Команда устройства не может использоваться как значение", expression.span, this.housing.name),
@@ -960,7 +1060,7 @@ class Generator {
 
   private hasDirective(housing: HousingUnit, feature: "alias" | "comment" | "defines"): boolean {
     return [...this.analysis.ast.body, ...housing.body].some(
-      (statement) => statement.kind === "UseStatement" && statement.feature === feature,
+      (statement) => statement.kind === "UseStatement" && statement.features.includes(feature),
     );
   }
 

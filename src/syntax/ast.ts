@@ -101,9 +101,11 @@ export interface RemoteStatement extends Node {
   device: Expression;
 }
 
+export type UseFeature = "alias" | "comment" | "defines";
+
 export interface UseStatement extends Node {
   kind: "UseStatement";
-  feature: "alias" | "comment" | "defines";
+  features: UseFeature[];
 }
 
 export type Statement =

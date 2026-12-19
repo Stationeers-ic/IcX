@@ -18,6 +18,7 @@ export interface IcxEnvironment {
   filePath?: string;
   defaultHousing?: string;
   housings: Record<string, IcxHousingEnvironment>;
+  devices?: IcxDeviceBinding[];
 }
 
 export interface IcxDeviceProperty {
@@ -30,6 +31,12 @@ export interface IcxDeviceDefinition {
   prefabName: string;
   title: string;
   properties: IcxDeviceProperty[];
+}
+
+export function getDevicePrefabNames(): string[] {
+  return [
+    ...new Set(Object.values(DEVICES).flatMap((device) => (device.PrefabName ? [device.PrefabName] : []))),
+  ].sort();
 }
 
 export function getDeviceDefinition(prefabName: string): IcxDeviceDefinition | undefined {
@@ -59,7 +66,7 @@ export function selectHousingEnvironment(
 }
 
 export function environmentFromData(data: unknown, filePath?: string): IcxEnvironment {
-  const environment: IcxEnvironment = { filePath, housings: {} };
+  const environment: IcxEnvironment = { filePath, housings: {}, devices: [] };
   if (!data || typeof data !== "object") return environment;
   const root = data as {
     chips?: { id?: number; file?: string }[];
@@ -73,6 +80,9 @@ export function environmentFromData(data: unknown, filePath?: string): IcxEnviro
   };
   const chips = new Map((root.chips ?? []).map((chip) => [chip.id, chip]));
   const devices = new Map((root.devices ?? []).map((device) => [device.id, device]));
+  environment.devices = (root.devices ?? []).flatMap((device) =>
+    device.PrefabName ? [{ prefabName: device.PrefabName, id: device.id, name: device.name }] : [],
+  );
   for (const housing of root.devices ?? []) {
     if (housing.chip === undefined) continue;
     const housingEnvironment: IcxHousingEnvironment = {

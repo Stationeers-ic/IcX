@@ -74,8 +74,8 @@ fixed(
 fixed(
   "ICX007",
   "parser.useSyntax",
-  "Expected use alias, use comment, or use defines",
-  "Ожидается use alias, use comment или use defines",
+  "Expected use followed by one or more directives: alias, comment, defines",
+  "Ожидается use с одной или несколькими директивами: alias, comment, defines",
 );
 fixed(
   "ICX008",
@@ -489,21 +489,21 @@ dynamic(
 fixed(
   "ICX263",
   "analysis.consoleStatement",
-  "console.log, console.warn, and console.error are valid only as standalone statements",
-  "console.log, console.warn и console.error допустимы только как отдельные инструкции",
+  "debug.log, debug.warn, and debug.error are valid only as standalone statements",
+  "debug.log, debug.warn и debug.error допустимы только как отдельные инструкции",
 );
 dynamic(
   "ICX264",
   "analysis.consoleMethod",
-  "Unknown console.{method} method; use log, warn, or error",
-  "Неизвестный метод console.{method}; используйте log, warn или error",
-  "Неизвестный метод console.(?<method>.*); используйте log, warn или error",
+  "Unknown debug.{method} method; use log, warn, or error",
+  "Неизвестный метод debug.{method}; используйте log, warn или error",
+  "Неизвестный метод debug.(?<method>.*); используйте log, warn или error",
 );
 fixed(
   "ICX265",
   "analysis.consoleReadonly",
-  "Console arguments must be read-only expressions",
-  "Аргументы console должны быть read-only выражениями",
+  "Debug arguments must be read-only expressions",
+  "Аргументы debug должны быть read-only выражениями",
 );
 fixed(
   "ICX266",
@@ -517,6 +517,50 @@ dynamic(
   "Invalid constant expression: {message}",
   "Некорректное константное выражение: {message}",
   "Некорректное константное выражение: (?<message>.*)",
+);
+fixed(
+  "ICX268",
+  "analysis.reservedDebug",
+  "The name debug is reserved for debug output",
+  "Имя debug зарезервировано для отладочного вывода",
+);
+
+fixed(
+  "ICX269",
+  "analysis.batchTarget",
+  "batch expects PrefabName and an optional device name",
+  "batch ожидает PrefabName и необязательное имя устройства",
+);
+fixed(
+  "ICX270",
+  "analysis.batchMethod",
+  "batch supports only read and write methods",
+  "batch поддерживает только методы read и write",
+);
+fixed(
+  "ICX270",
+  "analysis.batchReadArguments",
+  "batch.read expects a batch mode and LogicType",
+  "batch.read ожидает режим агрегации и LogicType",
+);
+fixed(
+  "ICX270",
+  "analysis.batchWriteArguments",
+  "batch.write expects LogicType and a value",
+  "batch.write ожидает LogicType и значение",
+);
+fixed("ICX270", "analysis.batchLogic", "Expected LogicType", "Ожидается LogicType");
+fixed(
+  "ICX271",
+  "analysis.batchMode",
+  "Unknown batch mode; use Average, Sum, Minimum, Maximum, Count",
+  "Неизвестный режим агрегации; используйте Average, Sum, Minimum, Maximum, Count",
+);
+fixed(
+  "ICX272",
+  "analysis.batchWriteStatement",
+  "batch.write is valid only as a standalone statement",
+  "batch.write допустим только как отдельная инструкция",
 );
 
 fixed(

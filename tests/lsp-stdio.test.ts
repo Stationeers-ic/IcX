@@ -81,8 +81,9 @@ describe("LSP stdio", () => {
       processId: null,
       rootUri: null,
       capabilities: {},
-    })) as { capabilities: { hoverProvider: boolean } };
+    })) as { capabilities: { hoverProvider: boolean; codeActionProvider: boolean } };
     expect(initialized.capabilities.hoverProvider).toBeTrue();
+    expect(initialized.capabilities.codeActionProvider).toBeTrue();
     client.notify("initialized", {});
     const uri = "file:///stdio-test.icx";
     client.notify("textDocument/didOpen", {
@@ -110,5 +111,15 @@ describe("LSP stdio", () => {
       options: { tabSize: 2, insertSpaces: true },
     })) as { newText: string }[];
     expect(formatted[0]?.newText).toBe("if true {\n  var a = 1\n  a += 2\n}");
+    client.notify("textDocument/didChange", {
+      textDocument: { uri, version: 3 },
+      contentChanges: [{ text: 'debug.log("Acceleration", Acceleration)' }],
+    });
+    const actions = (await client.request("textDocument/codeAction", {
+      textDocument: { uri },
+      range: { start: { line: 0, character: 26 }, end: { line: 0, character: 38 } },
+      context: { diagnostics: [] },
+    })) as { edit: { changes: Record<string, { newText: string }[]> } }[];
+    expect(actions[0]?.edit.changes[uri]?.[0]?.newText).toBe("LogicType.Acceleration");
   });
 });

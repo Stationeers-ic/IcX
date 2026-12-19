@@ -59,14 +59,13 @@ move r0 1
 
 ## Output directives
 
-Directives are placed at the beginning of the file. In a multi-housing program they can also be placed at the beginning of a `housing` block.
+Directives are placed at the beginning of the file. In a multi-housing program they can also be placed at the beginning of a `housing` block. Combine multiple directives in one statement, for example `use comment defines`; the formatter uses the canonical order `use alias comment defines`.
 
 - `use alias` keeps `alias name dN` declarations and alias operands in IC10, so the game can show the assigned device names. A direct `remote Storage via d5` declaration also emits `alias Storage d5` at the beginning of the program and uses `Storage` in `get`/`put`. Without this directive, the compiler removes device aliases and replaces their uses with physical pins.
 - `use comment` preserves standalone and inline `#` comments and adds a device-connection header to each output. Without this directive, generated IC10 contains no comments.
 
 ```icx
-use alias
-use comment
+use alias comment
 
 # Furnace control
 alias furnace d0
@@ -170,22 +169,22 @@ Parameters and ordinary local variables use static memory in the owning housing.
 
 ## Debug console
 
-Use `console.log`, `console.warn`, or `console.error` as standalone statements:
+Use `debug.log`, `debug.warn`, or `debug.error` as standalone statements. The name `debug` is reserved and cannot be declared; `console` remains available for device aliases:
 
 ```icx
 var a = 555
 var values = [1, 2, 3]
 
-console.log("Message", a)
-console.warn("Array", values, values[1], values.length)
-console.error("Sum", a + values[2])
+debug.log("Message", a)
+debug.warn("Array", values, values[1], values.length)
+debug.error("Sum", a + values[2])
 ```
 
 During VS Code debugging these produce `Message 555`, `Array [1, 2, 3] 2 3`, and `Sum 558`. Log messages use normal program output; warnings and errors use error output. Each message includes its original IcX source location and repeats normally inside loops.
 
 Arguments can be strings, numbers, booleans, array literals and variables, array elements and lengths, shared values, device properties, registers, constants, arithmetic expressions, and built-in numeric functions. Multiple arguments are separated by spaces. Shared values are prefixed with their housing, for example `[shared Storage] 20`. Passing a device such as `d0` prints its current properties.
 
-Console statements generate no IC10 instructions and do not change program state. The compiler stores debug events and expression ASTs in the manifest, and the VS Code debugger evaluates them when execution reaches the following generated instruction. Arguments must be read-only: assignments, updates, user-function calls, and device commands are rejected. Use `console.log()` with no arguments for a blank line.
+Debug statements generate no IC10 instructions and do not change program state. The compiler stores debug events, resolved constants, and expression ASTs in the manifest, and the VS Code debugger evaluates them when execution reaches the following generated instruction. Arguments must be read-only: assignments, updates, user-function calls, and device commands are rejected. Use `debug.log()` with no arguments for a blank line.
 
 ## Arrays
 
@@ -237,6 +236,27 @@ s d0 Setting r0
 ```
 
 The LSP suggests `LogicType` names after a dot. An alias from an ordinary IC10 line is also available to high-level code.
+
+## Batch device access
+
+Use `batch("PrefabName")` to address every device of a type on the network. `read` takes an aggregation mode and a `LogicType`; `write` takes a `LogicType` and a value:
+
+```icx
+var average = batch("StructureFurnace").read(Average, Temperature)
+var total = batch("StructureFurnace").read(Sum, Temperature)
+batch("StructureFurnace").write(Activate, 1)
+```
+
+The available modes are `Average`, `Sum`, `Minimum`, `Maximum`, and `Count`. Reads compile to `lb`; writes compile to `sb`.
+
+Add a device name as the second string to select only devices with both the requested prefab and name. These forms compile to `lbn` and `sbn`:
+
+```icx
+var average = batch("StructureFurnace", "Furnace").read(Average, Temperature)
+batch("StructureFurnace", "Furnace").write(Activate, 1)
+```
+
+Targets, modes, logic types, and values accept numeric expressions: variables, constants, registers, numeric literals, and `HASH()`/`STR()` calls. String targets are shorthand for `HASH("...")`; `batch.write` is a standalone statement. When an environment is loaded, completion uses the prefab's actual properties and Read/Write permissions. Inside `HASH("...")`, the LSP suggests catalog prefab names and device names from `.ic.json`.
 
 ## Conditionals and loops
 
@@ -498,6 +518,7 @@ Features:
 - IcX and final IC10 diagnostics;
 - semantic tokens;
 - context-aware completion shared with raw IC10, including argument-type hints;
+- quick fixes for missing `LogicType.` prefixes and close typos in logic names, device aliases, batch modes, and `debug`/`batch` methods;
 - hover with register/memory allocation and generated IC10;
 - English and Russian diagnostics, completion details, and hover text (`initializationOptions.locale`);
 - definition, references, rename, and document symbols;

@@ -13,6 +13,7 @@ import { TextDocument } from "vscode-languageserver-textdocument";
 import { compile, type CompileResult } from "../compiler";
 import { loadIcxEnvironmentForFile } from "../environment";
 import {
+  codeActions,
   completions,
   definition,
   documentSymbols,
@@ -63,6 +64,7 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
       documentSymbolProvider: true,
       renameProvider: { prepareProvider: false },
       documentFormattingProvider: true,
+      codeActionProvider: true,
       semanticTokensProvider: { legend: semanticTokensLegend, full: true },
     },
     serverInfo: { name: "IcX Language Server", version: "0.1.7" },
@@ -129,6 +131,11 @@ connection.onDocumentSymbol(async (params) => {
 connection.onDocumentFormatting(async (params) => {
   const document = documents.get(params.textDocument.uri);
   return document ? formatting(document, await getResult(document), params.options) : [];
+});
+
+connection.onCodeAction(async (params) => {
+  const document = documents.get(params.textDocument.uri);
+  return document ? codeActions(document, await getResult(document), params.range, locale) : [];
 });
 
 connection.languages.semanticTokens.on(async (params) => {

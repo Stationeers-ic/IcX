@@ -2,6 +2,7 @@ import { error, type Diagnostic, type SourceSpan } from "../core/diagnostics";
 import { INSTRUCTION_SET } from "../ic10-metadata";
 import type {
   ConstDeclaration,
+  UseFeature,
   Expression,
   ForOfStatement,
   ForStatement,
@@ -221,12 +222,18 @@ class Parser {
   }
 
   private parseUse(line: SourceLine): UseStatement {
-    const match = line.code.trim().match(/^use\s+(alias|comment|defines)$/);
+    const match = line.code.trim().match(/^use\s+((?:alias|comment|defines)(?:\s+(?:alias|comment|defines))*)$/);
     if (!match)
-      this.diagnostics.push(error("ICX007", "Ожидается use alias, use comment или use defines", this.lineSpan(line)));
+      this.diagnostics.push(
+        error(
+          "ICX007",
+          "Ожидается use с одной или несколькими директивами: alias, comment, defines",
+          this.lineSpan(line),
+        ),
+      );
     return {
       kind: "UseStatement",
-      feature: match?.[1] === "defines" ? "defines" : match?.[1] === "comment" ? "comment" : "alias",
+      features: (match?.[1]?.split(/\s+/) ?? []) as UseFeature[],
       comment: line.comment,
       span: this.lineSpan(line),
     };

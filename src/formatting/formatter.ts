@@ -14,7 +14,7 @@ export function formatIcx(source: string, options: IcxFormatOptions = {}): strin
   const indentUnit = options.insertSpaces === false ? "\t" : " ".repeat(Math.max(1, options.tabSize ?? 2));
   const lines = source.split(/\r\n|\n|\r/);
   if (hadFinalNewline) lines.pop();
-  const orderedLines = orderGlobalDeclarations(lines, source);
+  const orderedLines = combineUseDirectives(orderGlobalDeclarations(lines, source));
   let depth = 0;
   const formatted = orderedLines.map((line) => {
     const trimmed = line.trim();
@@ -64,7 +64,7 @@ function orderGlobalDeclarations(lines: string[], source: string): string[] {
       start,
       end,
       group,
-      feature: statement.kind === "UseStatement" ? statement.feature : undefined,
+      feature: statement.kind === "UseStatement" ? statement.features.join(" ") : undefined,
       order,
     });
   }
@@ -83,6 +83,41 @@ function orderGlobalDeclarations(lines: string[], source: string): string[] {
   const remaining = trimBlankLines(lines.filter((_line, index) => !removed.has(index)));
   groups.push(remaining);
   return groups.filter((group) => group.length > 0).flat();
+}
+
+function combineUseDirectives(lines: string[]): string[] {
+  const result: string[] = [];
+  const directive = (line: string) => {
+    const { code, comment } = splitComment(line.trim());
+    const match = code.trim().match(/^use\s+(.+)$/);
+    const features = match?.[1]?.trim().split(/\s+/) ?? [];
+    return features.length && features.every((feature) => ["alias", "comment", "defines"].includes(feature))
+      ? { features, comment }
+      : undefined;
+  };
+  for (let index = 0; index < lines.length; index++) {
+    const first = directive(lines[index]!);
+    if (!first) {
+      result.push(lines[index]!);
+      continue;
+    }
+    const features = new Set(first.features);
+    const comments = first.comment ? [first.comment] : [];
+    let end = index;
+    while (end + 1 < lines.length) {
+      const next = directive(lines[end + 1]!);
+      if (!next) break;
+      for (const feature of next.features) features.add(feature);
+      if (next.comment) comments.push(next.comment);
+      end++;
+    }
+    const indent = lines[index]!.slice(0, lines[index]!.indexOf("use"));
+    const ordered = ["alias", "comment", "defines"].filter((feature) => features.has(feature));
+    const comment = comments.length ? `  # ${comments.map((value) => value.slice(1).trim()).join("; ")}` : "";
+    result.push(`${indent}use ${ordered.join(" ")}${comment}`);
+    index = end;
+  }
+  return result;
 }
 
 function declarationGroup(statement: Statement): DeclarationUnit["group"] | undefined {

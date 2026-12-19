@@ -81,9 +81,7 @@ use comment
 func value() {
  return first+second
 }`;
-    const formatted = `use alias
-use comment
-use defines
+    const formatted = `use alias comment defines
 # factor comment
 const factor = 2
 const alpha = 4
@@ -103,6 +101,7 @@ var z=3
 var a=4
 housing Main {
  use defines
+ use comment
  var b=2
  const a=1
 }`;
@@ -111,7 +110,7 @@ const a = 2
 var z = 3
 var a = 4
 housing Main {
-  use defines
+  use comment defines
   var b = 2
   const a = 1
 }`);
@@ -120,6 +119,16 @@ housing Main {
   test("схлопывает лишние пустые строки и сохраняет CRLF", () => {
     const source = "const a=1\r\n\r\n\r\nconst b=2\r\n\r\n\r\nvar c=3\r\nuse defines";
     expect(formatIcx(source)).toBe("use defines\r\nconst a = 1\r\nconst b = 2\r\nvar c = 3");
+  });
+
+  test("форматирует batch read/write", async () => {
+    const source = `var average=batch("StructureFurnace").read(Average,Temperature)
+batch("StructureFurnace","Furnace").write(Activate,1)`;
+    const formatted = `var average = batch("StructureFurnace").read(Average, Temperature)
+batch("StructureFurnace", "Furnace").write(Activate, 1)`;
+    expect(formatIcx(source)).toBe(formatted);
+    expect(formatIcx(formatted)).toBe(formatted);
+    expect((await compile(formatted)).diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);
   });
 
   test("LSP использует FormattingOptions", async () => {

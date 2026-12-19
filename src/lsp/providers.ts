@@ -1,4 +1,6 @@
 import {
+  CodeAction,
+  CodeActionKind,
   CompletionItemKind,
   DiagnosticSeverity,
   DocumentSymbol,
@@ -17,6 +19,7 @@ import {
 import { TextDocument } from "vscode-languageserver-textdocument";
 import {
   findReferenceAt,
+  closestProperty,
   deviceBindingForName,
   type FunctionSymbol,
   visibleVariablesAt,
@@ -26,7 +29,13 @@ import {
 } from "../analysis/analyzer";
 import type { CompileResult } from "../compiler";
 import { CONSTANT_NAMES, INSTRUCTION_SET, isDeviceName, LOGIC_NAMES } from "../ic10-metadata";
-import { getDeviceDefinition, type IcxDeviceBinding, type IcxDeviceProperty } from "../environment";
+import {
+  getDeviceDefinition,
+  getDevicePrefabNames,
+  type IcxDeviceBinding,
+  type IcxDeviceProperty,
+} from "../environment";
+import { BATCH_MODES } from "../core/batch";
 import type { MemberExpression } from "../syntax/ast";
 import { formatIcx, type IcxFormatOptions } from "../formatting/formatter";
 import { rawIc10Completions, rawIc10Hover, type Ic10Locale, type RawIc10Analysis } from "./ic10-shared";
@@ -36,6 +45,7 @@ const keywords = [
   "alias",
   "comment",
   "defines",
+  "debug",
   "const",
   "var",
   "shared",
@@ -73,8 +83,8 @@ const providerText = {
     read: "Read",
     write: "Write",
     writesOne: "writes 1",
-    consoleDescription: "Prints values to the VS Code Debug Console.",
-    consoleNoCodegen:
+    debugDescription: "Prints values to the VS Code Debug Console.",
+    debugNoCodegen:
       "Generates no IC10 instructions. Arrays are formatted as lists and shared values include their housing.",
   },
   ru: {
@@ -89,8 +99,8 @@ const providerText = {
     read: "Чтение",
     write: "Запись",
     writesOne: "записывает 1",
-    consoleDescription: "Выводит значения в Debug Console VS Code.",
-    consoleNoCodegen: "Не создаёт инструкций IC10. Массивы выводятся списком, а shared-значения отмечаются housing.",
+    debugDescription: "Выводит значения в Debug Console VS Code.",
+    debugNoCodegen: "Не создаёт инструкций IC10. Массивы выводятся списком, а shared-значения отмечаются housing.",
   },
 } as const;
 const tokenTypes = ["keyword", "variable", "function", "property", "number", "comment", "string", "operator", "type"];
@@ -113,6 +123,75 @@ export function toLspDiagnostics(document: TextDocument, result: CompileResult):
   }));
 }
 
+export function codeActions(
+  document: TextDocument,
+  result: CompileResult,
+  range?: Range,
+  locale: Ic10Locale = "en",
+): CodeAction[] {
+  const diagnostics = toLspDiagnostics(document, result);
+  return result.diagnostics.flatMap((diagnostic, index) => {
+    if (range && !rangesOverlap(document, diagnostic.span.start, diagnostic.span.end, range)) return [];
+    const replacement = quickFixReplacement(document, result, diagnostic);
+    if (!replacement) return [];
+    const action = CodeAction.create(
+      locale === "ru" ? `Заменить на ${replacement}` : `Replace with ${replacement}`,
+      {
+        changes: {
+          [document.uri]: [
+            TextEdit.replace(
+              Range.create(document.positionAt(diagnostic.span.start), document.positionAt(diagnostic.span.end)),
+              replacement,
+            ),
+          ],
+        },
+      },
+      CodeActionKind.QuickFix,
+    );
+    action.diagnostics = [diagnostics[index]!];
+    action.isPreferred = true;
+    return [action];
+  });
+}
+
+function quickFixReplacement(
+  document: TextDocument,
+  result: CompileResult,
+  diagnostic: CompileResult["diagnostics"][number],
+): string | undefined {
+  const source = document.getText();
+  const current = source.slice(diagnostic.span.start, diagnostic.span.end);
+  if (diagnostic.code === "ICX206") {
+    const suggestion = closestProperty(current, LOGIC_NAMES);
+    return suggestion ? `LogicType.${suggestion}` : undefined;
+  }
+  if (diagnostic.code === "ICX207") {
+    const housing = housingAt(result.analysis, diagnostic.span.start);
+    return closestProperty(current, [...(housing?.aliases.keys() ?? []), "d0", "d1", "d2", "d3", "d4", "d5", "db"]);
+  }
+  if (diagnostic.code === "ICX208") return closestProperty(current, LOGIC_NAMES);
+  if (diagnostic.code === "ICX240") {
+    const prefabName = diagnostic.params.prefab;
+    const definition = prefabName ? getDeviceDefinition(prefabName) : undefined;
+    return definition
+      ? closestProperty(
+          current,
+          definition.properties.map((property) => property.name),
+        )
+      : undefined;
+  }
+  if (diagnostic.code === "ICX264") return closestProperty(current, ["log", "warn", "error"]);
+  if (diagnostic.code === "ICX270" && diagnostic.messageKey === "analysis.batchMethod") {
+    return closestProperty(current, ["read", "write"]);
+  }
+  if (diagnostic.code === "ICX271") return closestProperty(current, [...BATCH_MODES]);
+  return undefined;
+}
+
+function rangesOverlap(document: TextDocument, start: number, end: number, range: Range): boolean {
+  return start <= document.offsetAt(range.end) && end >= document.offsetAt(range.start);
+}
+
 export function completions(
   document: TextDocument,
   position: TextDocumentPositionParams["position"],
@@ -124,17 +203,23 @@ export function completions(
   const housing = housingAt(result.analysis, offset);
   const rawAnalysis = rawIc10Analysis(document, result.analysis, housing);
   const raw = rawIc10Completions(document, position, rawAnalysis, locale);
+  const useItems = useDirectiveCompletions(before);
+  if (useItems) return useItems;
+  const hashItems = hashCompletions(before, result);
+  if (hashItems) return hashItems;
+  const batchItems = batchCompletions(before, result, offset);
+  if (batchItems) return batchItems;
   if (isRawIc10Line(before)) return raw;
   const memberMatch = before.match(/([A-Za-z_][A-Za-z0-9_]*|d[0-5]|db)\.[A-Za-z0-9_]*$/);
   if (memberMatch) {
-    if (memberMatch[1] === "console") {
+    if (memberMatch[1] === "debug") {
       return ["log", "warn", "error"].map((method) => ({
         label: method,
         kind: CompletionItemKind.Method,
-        detail: `console.${method}(...values)`,
+        detail: `debug.${method}(...values)`,
         documentation: {
           kind: MarkupKind.Markdown,
-          value: `${providerText[locale].consoleDescription}\n\n${providerText[locale].consoleNoCodegen}`,
+          value: `${providerText[locale].debugDescription}\n\n${providerText[locale].debugNoCodegen}`,
         },
       }));
     }
@@ -193,13 +278,18 @@ export function completions(
     })),
   ];
   items.push({
-    label: "console",
+    label: "debug",
     kind: CompletionItemKind.Module,
-    detail: "console.log / console.warn / console.error",
+    detail: "debug.log / debug.warn / debug.error",
     documentation: {
       kind: MarkupKind.Markdown,
-      value: providerText[locale].consoleDescription,
+      value: providerText[locale].debugDescription,
     },
+  });
+  items.push({
+    label: "batch",
+    kind: CompletionItemKind.Function,
+    detail: 'batch("PrefabName"[, "DeviceName"]).read/write',
   });
   for (const name of CONSTANT_NAMES) {
     items.push({
@@ -260,16 +350,16 @@ export function hover(
   if (isRawIc10Line(line)) {
     return rawIc10Hover(document, position, rawIc10Analysis(document, result.analysis, housing), locale);
   }
-  const consoleMethod = /console\.(log|warn|error)\s*\(/.exec(line);
-  if (consoleMethod) {
-    const start = consoleMethod.index;
-    const end = start + consoleMethod[0].length - 1;
+  const debugMethod = /debug\.(log|warn|error)\s*\(/.exec(line);
+  if (debugMethod) {
+    const start = debugMethod.index;
+    const end = start + debugMethod[0].length - 1;
     if (position.character >= start && position.character <= end) {
-      const method = consoleMethod[1]!;
+      const method = debugMethod[1]!;
       return {
         contents: {
           kind: MarkupKind.Markdown,
-          value: `### console.${method}(...values)\n\n${providerText[locale].consoleDescription}\n\n${providerText[locale].consoleNoCodegen}`,
+          value: `### debug.${method}(...values)\n\n${providerText[locale].debugDescription}\n\n${providerText[locale].debugNoCodegen}`,
         },
         range: Range.create(position.line, start, position.line, end),
       };
@@ -455,7 +545,8 @@ export function semanticTokens(document: TextDocument, result: CompileResult): {
         const offset = sourceOffset + match.index;
         const reference = findReferenceAt(result.analysis, offset);
         const before = text.slice(0, match.index).trimEnd();
-        if (keywords.includes(value)) type = tokenTypes.indexOf("keyword");
+        if (value === "batch") type = tokenTypes.indexOf("function");
+        else if (keywords.includes(value)) type = tokenTypes.indexOf("keyword");
         else if (reference?.symbol.kind === "variable") {
           type = tokenTypes.indexOf("variable");
           if (reference.symbol.declaration.name.span.start === offset) modifier = 1;
@@ -568,6 +659,102 @@ function propertyMarkdown(
     examples.push(`${device}.${property.name}()  # ${providerText[locale].writesOne}`);
   }
   return `${binding.prefabName} · ${permissions}\n\n\`\`\`icx\n${examples.join("\n")}\n\`\`\``;
+}
+
+function useDirectiveCompletions(before: string): CompletionItem[] | undefined {
+  const match = before.match(/^\s*use\s+((?:(?:alias|comment|defines)\s+)*)([A-Za-z]*)$/);
+  if (!match) return undefined;
+  const used = new Set(match[1]!.trim().split(/\s+/).filter(Boolean));
+  if (["alias", "comment", "defines"].includes(match[2]!)) used.add(match[2]!);
+  return ["alias", "comment", "defines"]
+    .filter((feature) => !used.has(feature))
+    .map((label) => ({ label, kind: CompletionItemKind.Keyword }));
+}
+
+function hashCompletions(before: string, result: CompileResult): CompletionItem[] | undefined {
+  if (!/\bHASH\s*\(\s*(?:"[^"]*|'[^']*)$/.test(before)) return undefined;
+  const items: CompletionItem[] = (result.analysis.environment?.devices ?? [])
+    .filter((device) => device.name)
+    .map((device) => ({
+      label: device.name!,
+      kind: CompletionItemKind.Value,
+      detail: `Device name · ${device.prefabName}`,
+      sortText: `0_${device.name}`,
+    }));
+  return uniqueCompletions([...items, ...prefabCompletions(result)]);
+}
+
+function prefabCompletions(result: CompileResult): CompletionItem[] {
+  const environmentPrefabs = new Set((result.analysis.environment?.devices ?? []).map((device) => device.prefabName));
+  const prefabs = new Set([...getDevicePrefabNames(), ...environmentPrefabs]);
+  return [...prefabs].map((prefabName) => ({
+    label: prefabName,
+    kind: CompletionItemKind.Class,
+    detail: "Device PrefabName",
+    sortText: `${environmentPrefabs.has(prefabName) ? "1" : "2"}_${prefabName}`,
+  }));
+}
+
+function batchCompletions(before: string, result: CompileResult, offset: number): CompletionItem[] | undefined {
+  if (/\bbatch\s*\(\s*"[^"]*$/.test(before)) return prefabCompletions(result);
+  const namedTarget = before.match(/\bbatch\s*\(\s*"([^"]+)"\s*,\s*"[^"]*$/);
+  if (namedTarget) {
+    const names = new Set(
+      (result.analysis.environment?.devices ?? [])
+        .filter((device) => device.prefabName === namedTarget[1] && device.name)
+        .map((device) => device.name!),
+    );
+    return [...names].map((label) => ({
+      label,
+      kind: CompletionItemKind.Value,
+      detail: `Device name · ${namedTarget[1]}`,
+    }));
+  }
+  if (/\bbatch\s*\([^)]*\)\s*\.\s*[A-Za-z]*$/.test(before)) {
+    return ["read", "write"].map((label) => ({ label, kind: CompletionItemKind.Method }));
+  }
+  const match = before.match(/\bbatch\s*\(\s*"([^"]+)"(?:\s*,\s*"[^"]*")?\s*\)\s*\.\s*(read|write)\s*\((.*)$/);
+  if (!match) return undefined;
+  const [, prefabName, method, args] = match;
+  const commaCount = args!.split(",").length - 1;
+  const expressions = batchExpressionCompletions(result, offset);
+  if (method === "read" && commaCount === 0) {
+    return uniqueCompletions([
+      ...BATCH_MODES.map((label) => ({ label, kind: CompletionItemKind.EnumMember })),
+      ...expressions,
+    ]);
+  }
+  if (method === "read" && commaCount > 1) return [];
+  if (commaCount > 0 || method === "write") {
+    if (commaCount > 0 && method === "write") return undefined;
+    const definition = getDeviceDefinition(prefabName!);
+    const properties = (definition?.properties ?? LOGIC_NAMES.map((name) => ({ name, canRead: true, canWrite: true })))
+      .filter((property) => (method === "read" ? property.canRead : property.canWrite))
+      .map((property) => ({
+        label: property.name,
+        kind: CompletionItemKind.Property,
+        detail: `LogicType · ${prefabName}`,
+      }));
+    return uniqueCompletions([...properties, ...expressions]);
+  }
+  return [];
+}
+
+function batchExpressionCompletions(result: CompileResult, offset: number): CompletionItem[] {
+  const housing = housingAt(result.analysis, offset);
+  if (!housing) return [];
+  const items: CompletionItem[] = visibleVariablesAt(result.analysis, housing, offset).map((symbol) => ({
+    label: symbol.name,
+    kind: CompletionItemKind.Variable,
+    detail: locationText(symbol),
+  }));
+  for (const define of new Map([...result.analysis.globalDefines, ...housing.defines]).values()) {
+    items.push({ label: define.name, kind: CompletionItemKind.Constant, detail: define.value });
+  }
+  for (const register of [...Array.from({ length: 18 }, (_, index) => `r${index}`), "sp", "ra"]) {
+    items.push({ label: register, kind: CompletionItemKind.Variable, detail: "Register" });
+  }
+  return items;
 }
 
 function isRawIc10Line(line: string): boolean {

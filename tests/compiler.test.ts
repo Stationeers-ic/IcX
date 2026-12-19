@@ -153,6 +153,12 @@ housing Storage {
     expect(result.outputs[0]?.code).toContain("put Storage 0 r14");
   });
 
+  test("use принимает несколько директив в одной строке", async () => {
+    const result = await compile("use comment defines\nconst value = 4\nvar copy = value # comment");
+    expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);
+    expect(result.outputs[0]?.code).toBe("define value 4\nmove r0 value # comment");
+  });
+
   test("неизвестная use-директива даёт отдельную диагностику", () => {
     const parsed = parse("use labels");
     expect(parsed.diagnostics.some((diagnostic) => diagnostic.code === "ICX007")).toBeTrue();

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import { compile } from "../src/compiler";
 import {
+  codeActions,
   completions,
   definition,
   documentSymbols,
@@ -50,6 +51,30 @@ describe("LSP providers", () => {
     expect(documentSymbols(document, result).some((symbol) => symbol.name === "value")).toBeTrue();
     expect(toLspDiagnostics(document, result)).toEqual([]);
     expect(semanticTokens(document, result).data.length).toBeGreaterThan(0);
+  });
+
+  test("quick fixes добавляют LogicType и исправляют опечатки", async () => {
+    const quickFixSource = `debug.log("Acceleration", Acceleration)
+d0.Presure = 1
+debug.wrn("warning")
+alias furnace d0
+furnae.On = 1
+batch("StructureFurnace").raed(Average, Temperature)
+var value = batch("StructureFurnace").read(Averag, Temperature)`;
+    const document = TextDocument.create("file:///quick-fixes.icx", "icx", 1, quickFixSource);
+    const result = await compile(quickFixSource);
+    const actions = codeActions(document, result, undefined, "ru");
+    expect(actions.map((action) => action.edit?.changes?.[document.uri]?.[0]?.newText)).toEqual([
+      "LogicType.Acceleration",
+      "Pressure",
+      "warn",
+      "furnace",
+      "read",
+      "Average",
+    ]);
+    expect(actions.every((action) => action.kind === "quickfix" && action.isPreferred)).toBeTrue();
+    expect(actions[0]?.title).toContain("LogicType.Acceleration");
+    expect(actions[0]?.diagnostics?.[0]?.code).toBe("ICX206");
   });
 
   test("shared completion, definition и rename связывают housing", async () => {

@@ -1,5 +1,6 @@
 import { error, information, warning, type Diagnostic, type SourceSpan } from "../core/diagnostics";
 import { evaluateConstExpression, formatConstNumber } from "../core/const-eval";
+import { BATCH_MODES, batchMethodCall, isBatchMode, type BatchMethodCall } from "../core/batch";
 import {
   CONSTANT_SET,
   IC10_KEYWORDS,
@@ -125,6 +126,7 @@ export interface ForOfLoopSymbols {
 export interface AnalysisResult {
   ast: Program;
   diagnostics: Diagnostic[];
+  environment?: IcxEnvironment;
   housings: HousingUnit[];
   globalDefines: Map<string, DefineSymbol>;
   references: SymbolReference[];
@@ -219,6 +221,7 @@ class Analyzer {
     return {
       ast: this.ast,
       diagnostics: this.diagnostics,
+      environment: this.environment,
       housings: this.housings,
       globalDefines: this.globalDefines,
       references: this.references,
@@ -236,6 +239,7 @@ class Analyzer {
     const context: WalkContext = { housing, scope: housing.scope, loopDepth: 0 };
     for (const statement of this.ast.body) {
       if (statement.kind !== "ConstDeclaration") continue;
+      this.checkReservedName(statement.name.name, statement.name.span);
       if (this.globalDefines.has(statement.name.name)) {
         this.diagnostics.push(error("ICX216", `Имя ${statement.name.name} уже объявлено`, statement.name.span));
       }
@@ -268,6 +272,7 @@ class Analyzer {
     sourceSpan: SourceSpan = statement?.span ?? this.ast.span,
   ): void {
     const name = statement?.name.name ?? this.defaultHousingName;
+    if (statement) this.checkReservedName(name, statement.name.span);
     if (this.housings.some((housing) => housing.name === name)) {
       this.diagnostics.push(
         error("ICX202", `Housing ${name} объявлен повторно`, statement?.name.span ?? sourceSpan, name),
@@ -296,7 +301,14 @@ class Analyzer {
     for (const declaration of housing.body) {
       if (declaration.kind !== "FunctionDeclaration") continue;
       const name = declaration.name.name;
-      if (housing.functions.has(name) || MATH_FUNCTION_ARITY[name] !== undefined || name === "HASH" || name === "STR") {
+      this.checkReservedName(name, declaration.name.span, housing.name);
+      if (
+        housing.functions.has(name) ||
+        MATH_FUNCTION_ARITY[name] !== undefined ||
+        name === "HASH" ||
+        name === "STR" ||
+        name === "batch"
+      ) {
         this.diagnostics.push(error("ICX216", `Имя ${name} уже объявлено`, declaration.name.span, housing.name));
         continue;
       }
@@ -316,6 +328,7 @@ class Analyzer {
       this.bodyScopes.set(declaration.body, scope);
       this.declarations.push({ name, span: declaration.name.span, symbol });
       for (const parameter of declaration.parameters) {
+        this.checkReservedName(parameter.name, parameter.span, housing.name);
         const parameterDeclaration: VariableDeclaration = {
           kind: "VariableDeclaration",
           name: parameter,
@@ -358,6 +371,7 @@ class Analyzer {
       }
       switch (statement.kind) {
         case "ConstDeclaration": {
+          this.checkReservedName(statement.name.name, statement.name.span, context.housing.name);
           if (context.scope !== context.housing.scope) {
             this.diagnostics.push(
               error(
@@ -409,6 +423,7 @@ class Analyzer {
           break;
         }
         case "VariableDeclaration": {
+          this.checkReservedName(statement.name.name, statement.name.span, context.housing.name);
           const arrayLength =
             statement.initializer?.kind === "ArrayLiteral" ? statement.initializer.elements.length : undefined;
           if (arrayLength === 0) {
@@ -580,6 +595,7 @@ class Analyzer {
           break;
         }
         case "ForOfStatement": {
+          this.checkReservedName(statement.item.name, statement.item.span, context.housing.name);
           const array = this.resolveVariable(context.scope, statement.array.name);
           if (array) {
             this.addReference(array.name, statement.array.span, array);
@@ -935,12 +951,17 @@ class Analyzer {
         }
         if (expression.callee.kind === "MemberExpression") {
           const callee = expression.callee;
-          if (callee.object.kind === "Identifier" && callee.object.name === "console") {
+          const batch = batchMethodCall(expression);
+          if (batch) {
+            this.validateBatchMethod(batch, context, usage);
+            return;
+          }
+          if (callee.object.kind === "Identifier" && callee.object.name === "debug") {
             if (!["log", "warn", "error"].includes(callee.property.name)) {
               this.diagnostics.push(
                 error(
                   "ICX264",
-                  `Неизвестный метод console.${callee.property.name}; используйте log, warn или error`,
+                  `Неизвестный метод debug.${callee.property.name}; используйте log, warn или error`,
                   callee.property.span,
                   context.housing.name,
                 ),
@@ -950,7 +971,7 @@ class Analyzer {
               this.diagnostics.push(
                 error(
                   "ICX263",
-                  "console.log, console.warn и console.error допустимы только как отдельные инструкции",
+                  "debug.log, debug.warn и debug.error допустимы только как отдельные инструкции",
                   expression.span,
                   context.housing.name,
                 ),
@@ -1050,12 +1071,100 @@ class Analyzer {
     }
   }
 
+  private validateBatchMethod(batch: BatchMethodCall, context: WalkContext, usage: ExpressionUsage): void {
+    const targetArguments = batch.target.arguments;
+    if (targetArguments.length < 1 || targetArguments.length > 2) {
+      this.diagnostics.push(
+        error(
+          "ICX269",
+          "batch ожидает PrefabName и необязательное имя устройства",
+          batch.target.span,
+          context.housing.name,
+        ),
+      );
+    }
+    for (const argument of targetArguments) {
+      if (argument.kind !== "StringLiteral") this.walkExpression(argument, context, "read");
+    }
+    if (batch.method.name !== "read" && batch.method.name !== "write") {
+      this.diagnostics.push(
+        error("ICX270", "batch поддерживает только методы read и write", batch.method.span, context.housing.name),
+      );
+      return;
+    }
+    if (batch.method.name === "write" && usage !== "statement") {
+      this.diagnostics.push(
+        error(
+          "ICX272",
+          "batch.write допустим только как отдельная инструкция",
+          batch.expression.span,
+          context.housing.name,
+        ),
+      );
+    }
+    if (batch.expression.arguments.length !== 2) {
+      this.diagnostics.push(
+        error(
+          "ICX270",
+          batch.method.name === "read"
+            ? "batch.read ожидает режим агрегации и LogicType"
+            : "batch.write ожидает LogicType и значение",
+          batch.expression.span,
+          context.housing.name,
+        ),
+      );
+      return;
+    }
+    const [first, second] = batch.expression.arguments;
+    const logic = batch.method.name === "read" ? second : first;
+    if (batch.method.name === "read" && first) {
+      if (first.kind === "Identifier" && isBatchMode(first.name)) {
+        // Bare IC10 batch modes are operands, not variable references.
+      } else if (first.kind === "Identifier" && !this.isKnownNumericIdentifier(first.name, context)) {
+        this.diagnostics.push(
+          error(
+            "ICX271",
+            `Неизвестный режим агрегации; используйте ${BATCH_MODES.join(", ")}`,
+            first.span,
+            context.housing.name,
+          ),
+        );
+      } else {
+        this.walkExpression(first, context, "read");
+      }
+    }
+    if (logic && (logic.kind !== "Identifier" || !isLogicName(logic.name))) {
+      this.walkExpression(logic, context, "read");
+    }
+    const prefab = targetArguments[0];
+    if (prefab?.kind === "StringLiteral" && logic?.kind === "Identifier" && isLogicName(logic.name)) {
+      this.validateDeviceProperty(
+        { kind: "MemberExpression", object: batch.member.object, property: logic, span: batch.member.span },
+        { prefabName: prefab.value },
+        batch.method.name,
+        context.housing,
+      );
+    }
+    if (batch.method.name === "write" && second) this.walkExpression(second, context, "read");
+  }
+
+  private isKnownNumericIdentifier(name: string, context: WalkContext): boolean {
+    return (
+      this.resolveVariable(context.scope, name) !== undefined ||
+      context.housing.defines.has(name) ||
+      this.globalDefines.has(name) ||
+      isRegisterName(name) ||
+      CONSTANT_SET.has(name) ||
+      IC10_KEYWORDS.has(name)
+    );
+  }
+
   private validateConsoleArgument(expression: Expression, context: WalkContext): void {
     switch (expression.kind) {
       case "AssignmentExpression":
       case "UpdateExpression":
         this.diagnostics.push(
-          error("ICX265", "Аргументы console должны быть read-only выражениями", expression.span, context.housing.name),
+          error("ICX265", "Аргументы debug должны быть read-only выражениями", expression.span, context.housing.name),
         );
         return;
       case "CallExpression": {
@@ -1066,12 +1175,7 @@ class Analyzer {
             expression.callee.name === "STR");
         if (!allowed) {
           this.diagnostics.push(
-            error(
-              "ICX265",
-              "Аргументы console должны быть read-only выражениями",
-              expression.span,
-              context.housing.name,
-            ),
+            error("ICX265", "Аргументы debug должны быть read-only выражениями", expression.span, context.housing.name),
           );
           return;
         }
@@ -1153,6 +1257,7 @@ class Analyzer {
     const offset = statement.span.start + text.indexOf(code.trim());
     if (opcode === "alias" && parts[1] && parts[2]) {
       const name = parts[1];
+      this.checkReservedName(name, statement.span, context.housing.name);
       const symbol: AliasSymbol = {
         kind: "alias",
         name,
@@ -1172,6 +1277,7 @@ class Analyzer {
       this.declarations.push({ name, span: symbol.span, symbol });
     } else if (opcode === "define" && parts[1]) {
       const name = parts[1];
+      this.checkReservedName(name, statement.span, context.housing.name);
       const nameIndex = code.trim().indexOf(name);
       const symbol: DefineSymbol = {
         kind: "define",
@@ -1474,6 +1580,12 @@ class Analyzer {
       current = current.parent;
     }
     return undefined;
+  }
+
+  private checkReservedName(name: string, span: SourceSpan, housing?: string): void {
+    if (name === "debug") {
+      this.diagnostics.push(error("ICX268", "Имя debug зарезервировано для отладочного вывода", span, housing));
+    }
   }
 
   private addReference(name: string, sourceSpan: SourceSpan, symbol: Symbol, raw?: RawStatement): SymbolReference {
