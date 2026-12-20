@@ -29,7 +29,7 @@ describe("shared memory between housings", () => {
   test("два housing читают и изменяют одни ячейки", async () => {
     const result = await compile(exchangeSource);
     expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);
-    expect(result.outputs[0]?.code).toContain("put d5 1 r14");
+    expect(result.outputs[0]?.code).toContain("put d5 1 20");
     expect(result.outputs[0]?.code).toContain("get r0 d5 2");
     expect(result.outputs[1]?.code).toContain("poke 0 r14");
 
@@ -55,7 +55,7 @@ describe("shared memory between housings", () => {
     const result = await compile(`use alias\n${exchangeSource}`);
     expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);
     expect(result.outputs[0]?.code).toStartWith("alias Storage d5\n");
-    expect(result.outputs[0]?.code).toContain("put Storage 1 r14");
+    expect(result.outputs[0]?.code).toContain("put Storage 1 20");
     expect(result.outputs[0]?.code).toMatch(/get r\d+ Storage 2/);
 
     const network = new Network();

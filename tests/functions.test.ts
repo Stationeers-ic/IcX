@@ -29,7 +29,7 @@ end
 var result = twice(2)`;
     const result = await compile(source);
     expect(errors(result)).toEqual([]);
-    expect(result.outputs[0]?.code).toContain("move ra __icx_Main_call_return");
+    expect(result.outputs[0]?.code).toMatch(/move ra \d+/);
     expect(result.outputs[0]?.code).toContain("push ra");
     expect(result.outputs[0]?.code).toContain("pop ra");
     expect(result.outputs[0]?.code).toContain("j ra");

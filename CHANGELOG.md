@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.0] - 2026-12-20
+
+### Added
+
+- `housing Name loop { ... }` repeats the complete housing body and supports `break` and `continue`
+- Regression coverage for optimized output and equivalent IC10 sandbox execution
+
+### Changed
+
+- Generated control-flow labels are replaced with numeric line addresses after final layout
+- `while true` omits its condition, and `if` without `else` branches directly past its body
+- Arithmetic, comparisons, assignments, device commands, and function arguments use direct IC10 operands where possible
+- Contiguous local array initializers use `push` when shorter than separate `move`/`poke` sequences
+
+### Fixed
+
+- Binary assignment preserves the original right operand when its register is also the assignment target
+
 ## [0.2.1] - 2026-12-20
 
 ### Fixed

@@ -33,5 +33,7 @@ describe("IcX static and semantic analysis", () => {
   test("проверяет границу тика в бесконечном цикле", () => {
     expect(codes("while true {\n var value = 1\n}")).toContain("ICX234");
     expect(codes("while true {\n yield\n}")).not.toContain("ICX234");
+    expect(codes("housing Main loop {\n var value = 1\n}")).toContain("ICX234");
+    expect(codes("housing Main loop {\n yield\n continue\n}")).not.toContain("ICX204");
   });
 });

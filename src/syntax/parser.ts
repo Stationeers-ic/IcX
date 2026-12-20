@@ -447,9 +447,9 @@ class Parser {
 
   private parseHousing(): HousingStatement {
     const line = this.lines[this.index]!;
-    const match = line.code.trim().match(/^housing\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{?/);
+    const match = line.code.trim().match(/^housing\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(loop))?\s*\{?/);
     if (!match) {
-      this.diagnostics.push(error("ICX004", "Ожидается housing Name { ... }", this.lineSpan(line)));
+      this.diagnostics.push(error("ICX004", "Ожидается housing Name [loop] { ... }", this.lineSpan(line)));
       this.index++;
       return {
         kind: "HousingStatement",
@@ -467,7 +467,14 @@ class Parser {
     this.index++;
     const body = this.parseStatements((code) => code.startsWith("}"));
     const end = this.consumeBlockEnd("}", `housing ${name.name}`);
-    return { kind: "HousingStatement", name, body, comment: line.comment, span: { start: line.codeStart, end } };
+    return {
+      kind: "HousingStatement",
+      name,
+      loop: Boolean(match[2]),
+      body,
+      comment: line.comment,
+      span: { start: line.codeStart, end },
+    };
   }
 
   private parseRemote(): RemoteStatement {

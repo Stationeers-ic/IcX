@@ -28,7 +28,7 @@ const enabled = true && false
 var result = factor + enabled`;
     const result = await compile(source);
     expect(errors(result)).toEqual([]);
-    expect(result.outputs[0]?.code).toBe("move r0 9\nmove r14 0\nadd r0 r0 r14");
+    expect(result.outputs[0]?.code).toBe("add r0 9 0");
   });
 
   test("supports HASH, STR, IC10 constants and special numbers", async () => {
@@ -39,7 +39,7 @@ const infinity = 1 / 0
 var result = hash + text + color + infinity`;
     const result = await compile(source);
     expect(errors(result)).toEqual([]);
-    expect(result.outputs[0]?.code).toContain("move r0");
+    expect(result.outputs[0]?.code).toContain("add r0 -740712821 65");
     expect(result.outputs[0]?.code).toContain("pinf");
   });
 

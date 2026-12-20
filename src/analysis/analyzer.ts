@@ -209,7 +209,21 @@ class Analyzer {
       housing.environment = selectHousingEnvironment(this.environment, housing.name, !housing.statement);
       this.bodyScopes.set(housing.body, housing.scope);
       this.declareFunctions(housing);
-      this.walkStatements(housing.body, { housing, scope: housing.scope, loopDepth: 0 });
+      if (housing.statement?.loop && !this.hasLoopBoundary(housing.body)) {
+        this.diagnostics.push(
+          warning(
+            "ICX234",
+            "Бесконечный цикл не содержит yield, sleep или break",
+            housing.statement.name.span,
+            housing.name,
+          ),
+        );
+      }
+      this.walkStatements(housing.body, {
+        housing,
+        scope: housing.scope,
+        loopDepth: housing.statement?.loop ? 1 : 0,
+      });
       for (const symbol of housing.functions.values()) {
         this.walkStatements(symbol.declaration.body, { housing, scope: symbol.scope, loopDepth: 0, function: symbol });
       }

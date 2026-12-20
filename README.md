@@ -304,6 +304,21 @@ for var i = 0; i < 10; i++
 endfor
 ```
 
+Add `loop` to a housing header to repeat its entire body without writing an explicit `while true`:
+
+```icx
+housing Main loop {
+  d0.On = true
+  yield
+  d0.On = false
+  yield
+}
+```
+
+Initializers run again on every iteration. `continue` starts the next iteration, and `break` leaves the housing loop. As with `while true`, include `yield`, `sleep`, or `break` to let the chip finish a game tick.
+
+The backend emits direct IC10 operands where possible, resolves generated labels to numeric line addresses after final layout, and uses `push` for contiguous local array initialization when that is shorter than separate `poke` instructions.
+
 A standalone `{ ... }` creates a lexical scope. `yield`, `sleep`, and other special operations can be inserted as raw IC10.
 
 ## IC10 inline code

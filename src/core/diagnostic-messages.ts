@@ -63,7 +63,12 @@ fixed(
   "for expects: initialization; condition; update or item in [reverse] array",
   "for ожидает: инициализация; условие; шаг или item in [reverse] array",
 );
-fixed("ICX004", "parser.housingSyntax", "Expected housing Name { ... }", "Ожидается housing Name { ... }");
+fixed(
+  "ICX004",
+  "parser.housingSyntax",
+  "Expected housing Name [loop] { ... }",
+  "Ожидается housing Name [loop] { ... }",
+);
 fixed("ICX005", "parser.remoteSyntax", "Expected remote Housing via dN", "Ожидается remote Housing via dN");
 fixed(
   "ICX006",

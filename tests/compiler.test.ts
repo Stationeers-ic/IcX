@@ -26,9 +26,9 @@ endif`;
     const result = await compile("var value = d0.Pressure * 10 + 2\nd0.Activate()\nd0.On = value");
     expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);
     expect(result.outputs[0]?.code).toContain("l r0 d0 Pressure");
-    expect(result.outputs[0]?.code).toContain("mul r0 r0 r14");
+    expect(result.outputs[0]?.code).toContain("mul r0 r0 10");
     expect(result.outputs[0]?.code).toContain("s d0 Activate 1");
-    expect(result.outputs[0]?.code).toContain("s d0 On r14");
+    expect(result.outputs[0]?.code).toContain("s d0 On r0");
   });
 
   test("обе формы блоков создают корректные переходы", async () => {
@@ -46,8 +46,9 @@ for var i = 0; i < 2; i++ {
 }`;
     const result = await compile(source);
     expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);
-    expect(result.outputs[0]?.code).toContain("bge r14 r15");
-    expect(result.outputs[0]?.code).toContain("for_start");
+    expect(result.outputs[0]?.code).toContain("bge r0 2");
+    expect(result.outputs[0]?.code).toContain("bge r1 2");
+    expect(result.outputs[0]?.code).not.toContain("__icx_");
   });
 
   test("raw IC10 использует имя переменной как регистр", async () => {
@@ -70,8 +71,7 @@ furnace.On = true`;
     expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);
     expect(result.outputs[0]?.code).toBe(`l r0 d0 Temperature
 l r1 d0 Temperature
-move r14 1
-s d0 On r14`);
+s d0 On 1`);
   });
 
   test("use alias сохраняет alias без добавления комментариев", async () => {
@@ -96,8 +96,7 @@ furnace.On = true`;
 # Main controller
 alias furnace d0 # Furnace pin
 l r0 furnace Temperature # Read temperature
-move r14 1
-s furnace On r14`);
+s furnace On 1`);
   });
 
   test("use alias применяется к remote-подключению", async () => {
@@ -134,7 +133,7 @@ housing Storage2 {
     expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);
     const code = result.outputs[0]?.code;
     expect(code).toStartWith("alias Storage d5\nalias Storage2 d4\n");
-    expect(code).toContain("put Storage 0 r14");
+    expect(code).toContain("put Storage 0 20");
     expect(code).toContain("get r0 Storage2 0");
   });
 

@@ -92,6 +92,7 @@ export interface ReturnStatement extends Node {
 export interface HousingStatement extends Node {
   kind: "HousingStatement";
   name: Identifier;
+  loop?: boolean;
   body: Statement[];
 }
 

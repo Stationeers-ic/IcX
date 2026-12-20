@@ -26,7 +26,7 @@ debug.log()`;
         { kind: "Identifier", name: "a" },
       ],
     });
-    expect(result.outputs[0]?.consoleEvents[1]?.outputLine).toBe(8);
+    expect(result.outputs[0]?.consoleEvents[1]?.outputLine).toBe(5);
     expect(result.outputs[0]?.consoleEvents[3]?.arguments).toEqual([]);
   });
 
@@ -110,7 +110,7 @@ housing Main {
     }
     const device = await compile("alias console d0\nconsole.On(true)");
     expect(errors(device)).toEqual([]);
-    expect(device.outputs[0]?.code).toBe("move r14 1\ns d0 On r14");
+    expect(device.outputs[0]?.code).toBe("s d0 On 1");
   });
 
   test("LSP completes console methods and explains no-codegen behavior", async () => {

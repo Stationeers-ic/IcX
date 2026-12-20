@@ -49,7 +49,7 @@ describe("register and memory allocation", () => {
   });
 
   test("предел строк проверяется после layout", async () => {
-    const result = await compile("var a = 1\nvar b = a + 2", { limits: { maxLines: 2 } });
+    const result = await compile("var a = 1\nvar b = a + 2", { limits: { maxLines: 1 } });
     expect(result.diagnostics.some((diagnostic) => diagnostic.code === "ICX501")).toBeTrue();
   });
 });

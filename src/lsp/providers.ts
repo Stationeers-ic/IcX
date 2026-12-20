@@ -65,6 +65,7 @@ const keywords = [
   "end",
   "return",
   "housing",
+  "loop",
   "remote",
   "via",
   "true",
