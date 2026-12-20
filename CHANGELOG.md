@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0] - 2026-12-20
+
+### Added
+
+- Per-housing `memUsage` compilation statistics for generated IC10 lines, user registers, and statically allocated stack slots, including configurable limits and remaining capacity
+- `IcX` object API with asynchronous compilation, `getIc10()`, `getMemUsage()`, and access to the full compilation result
+
 ## [0.1.8] - 2026-12-19
 
 ### Added
