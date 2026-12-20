@@ -99,9 +99,10 @@ describe("LSP stdio", () => {
     })) as unknown[];
     expect(completion.some((item) => (item as { label: string }).label === "a")).toBeTrue();
     const compiled = (await client.request("icx/compile", { textDocument: { uri } })) as {
-      outputs: { code: string }[];
+      outputs: { code: string; memUsage: { lines: { used: number } } }[];
     };
     expect(compiled.outputs[0]?.code).toContain("add r0 r0 r14");
+    expect(compiled.outputs[0]?.memUsage.lines.used).toBeGreaterThan(0);
     client.notify("textDocument/didChange", {
       textDocument: { uri, version: 2 },
       contentChanges: [{ text: "if true {\nvar a=1\na+=2\n}" }],

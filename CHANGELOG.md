@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.1] - 2026-12-20
+
+### Fixed
+
+- Include per-housing `memUsage` in the LSP `icx/compile` response
+
 ## [0.2.0] - 2026-12-20
 
 ### Added

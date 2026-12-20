@@ -67,7 +67,7 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
       codeActionProvider: true,
       semanticTokensProvider: { legend: semanticTokensLegend, full: true },
     },
-    serverInfo: { name: "IcX Language Server", version: "0.2.0" },
+    serverInfo: { name: "IcX Language Server", version: "0.2.1" },
   };
 });
 
@@ -154,6 +154,7 @@ connection.onRequest("icx/compile", async (params: { textDocument: { uri: string
       code: output.code,
       sourceMap: output.sourceMap,
       consoleEvents: output.consoleEvents,
+      memUsage: output.memUsage,
     })),
     diagnostics: toLspDiagnostics(document, result),
   };
