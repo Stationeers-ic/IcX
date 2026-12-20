@@ -460,4 +460,29 @@ for (const output of result.outputs) {
 console.log(result.diagnostics);
 ```
 
-`compile` возвращает `analysis`, `outputs` и `diagnostics`. Опция `locale` принимает `"en"` и `"ru"`; по умолчанию используется английский. Коды диагностик и исходные позиции не зависят от языка. Для тестов или других целевых профилей можно переопределить `limits` (`variableRegisters`, `stackSize`, `maxLines`, `maxLineLength`, `maxBytes`).
+`compile` возвращает `analysis`, `outputs` и `diagnostics`. Каждый output также содержит `memUsage`. Опция `locale` принимает `"en"` и `"ru"`; по умолчанию используется английский. Коды диагностик и исходные позиции не зависят от языка. Для тестов или других целевых профилей можно переопределить `limits` (`variableRegisters`, `stackSize`, `maxLines`, `maxLineLength`, `maxBytes`).
+
+Класс `IcX` предоставляет прямой доступ к сгенерированному коду и использованию ресурсов:
+
+```ts
+import { IcX } from "./src/index";
+
+const program = await new IcX("var a = d0.Pressure * 10 + 2", {
+  limits: { maxLines: 128, variableRegisters: 14, stackSize: 512 },
+}).compile();
+
+console.log(program.getIc10());
+console.log(program.getMemUsage());
+```
+
+`getIc10(name?)` и `getMemUsage(name?)` по умолчанию используют первый output; для выбора другого передайте имя housing. `getResult()` возвращает полный `CompileResult`. Перед этими методами необходимо вызвать `compile()`. Статистика имеет следующий формат:
+
+```ts
+{
+  lines: { used: 12, limit: 128, remaining: 116 },
+  registers: { used: 3, limit: 14, remaining: 11 },
+  stack: { used: 2, limit: 512, remaining: 510 }
+}
+```
+
+`lines` учитывает итоговые строки IC10, включая сгенерированные alias, define, комментарии и инициализацию стека. `registers` считает уникальные пользовательские регистры `r0`–`r13`, включая raw IC10, но исключая временные `r14`/`r15`, `sp` и `ra`. `stack` показывает статически зарезервированные ячейки переменных и массивов, включая память для удалённых housing; глубина `push`/`pop` во время выполнения не учитывается. `remaining` вычисляется как `limit - used` и становится отрицательным при превышении лимита. Значения по умолчанию задаёт `STATIONEERS_GAME_LIMITS`; `options.limits` переопределяет их.

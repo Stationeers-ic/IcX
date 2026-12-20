@@ -610,4 +610,29 @@ for (const output of result.outputs) {
 console.log(result.diagnostics);
 ```
 
-`compile` returns `analysis`, `outputs`, and `diagnostics`. The optional `locale` is `"en"` by default and also accepts `"ru"`; diagnostic codes and source spans are stable across languages. For tests or other target profiles, you can override `limits` (`variableRegisters`, `stackSize`, `maxLines`, `maxLineLength`, `maxBytes`).
+`compile` returns `analysis`, `outputs`, and `diagnostics`. Each output also contains `memUsage`. The optional `locale` is `"en"` by default and also accepts `"ru"`; diagnostic codes and source spans are stable across languages. For tests or other target profiles, you can override `limits` (`variableRegisters`, `stackSize`, `maxLines`, `maxLineLength`, `maxBytes`).
+
+The `IcX` class provides direct access to the generated code and resource usage:
+
+```ts
+import { IcX } from "./src/index";
+
+const program = await new IcX("var a = d0.Pressure * 10 + 2", {
+  limits: { maxLines: 128, variableRegisters: 14, stackSize: 512 },
+}).compile();
+
+console.log(program.getIc10());
+console.log(program.getMemUsage());
+```
+
+`getIc10(name?)` and `getMemUsage(name?)` use the first output by default; pass a housing name to select another output. `getResult()` returns the full `CompileResult`. Call `compile()` before these getters. Memory usage has the following shape:
+
+```ts
+{
+  lines: { used: 12, limit: 128, remaining: 116 },
+  registers: { used: 3, limit: 14, remaining: 11 },
+  stack: { used: 2, limit: 512, remaining: 510 }
+}
+```
+
+`lines` counts the final IC10 lines, including generated aliases, definitions, comments, and stack initialization. `registers` counts distinct user registers `r0`–`r13`, including registers in raw IC10 and excluding scratch registers `r14`/`r15`, `sp`, and `ra`. `stack` counts statically reserved variable and array slots, including slots provided to remote housings; it does not measure runtime `push`/`pop` depth. `remaining` is `limit - used` and becomes negative when a limit is exceeded. Defaults come from `STATIONEERS_GAME_LIMITS`; `options.limits` overrides them.

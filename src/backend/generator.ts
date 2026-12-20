@@ -10,6 +10,8 @@ import { error, type Diagnostic, type SourceSpan } from "../core/diagnostics";
 import { batchMethodCall, type BatchMethodCall } from "../core/batch";
 import { CONSTANT_SET, isDeviceName, isRegisterName, MATH_FUNCTION_ARITY } from "../ic10-metadata";
 import type { Expression, Statement } from "../syntax/ast";
+import { calculateMemoryUsage, type MemoryUsage } from "../core/usage";
+import type { TargetLimits } from "../core/target";
 import { SCRATCH_REGISTERS } from "./locations";
 
 export interface GeneratedLine {
@@ -38,6 +40,7 @@ export interface GeneratedOutput {
   lines: GeneratedLine[];
   sourceMap: SourceMapEntry[];
   consoleEvents: IcxConsoleEvent[];
+  memUsage: MemoryUsage;
 }
 
 export interface GenerateResult {
@@ -73,8 +76,8 @@ const branchOpcodes: Record<string, [string, string]> = {
   "<=": ["ble", "bgt"],
 };
 
-export function generateIc10(analysis: AnalysisResult): GenerateResult {
-  return new Generator(analysis).run();
+export function generateIc10(analysis: AnalysisResult, limits: TargetLimits): GenerateResult {
+  return new Generator(analysis, limits).run();
 }
 
 class Generator {
@@ -95,7 +98,10 @@ class Generator {
   private labelId = 0;
   private readonly loopStack: { breakLabel: string; continueLabel: string }[] = [];
 
-  constructor(private readonly analysis: AnalysisResult) {
+  constructor(
+    private readonly analysis: AnalysisResult,
+    private readonly limits: TargetLimits,
+  ) {
     for (const reference of analysis.references) {
       if (reference.symbol.kind === "variable") {
         this.referenceSymbols.set(this.key(reference.span), reference.symbol);
@@ -150,6 +156,7 @@ class Generator {
           sourceEnd: line.span.end,
         })),
         lines: [...this.lines],
+        memUsage: calculateMemoryUsage({ lines: this.lines }, housing, this.limits),
         consoleEvents: this.consoleEvents.map((event) => ({
           ...event,
           outputLine: event.outputLine + this.lines.length - generatedLineCount,

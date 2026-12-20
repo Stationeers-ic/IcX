@@ -56,7 +56,7 @@ export async function compile(source: string, options: CompileOptions = {}): Pro
   if (diagnostics.some((diagnostic) => diagnostic.severity === "error")) {
     return finish([]);
   }
-  const generated = generateIc10(analysis);
+  const generated = generateIc10(analysis, limits);
   diagnostics.push(...generated.diagnostics);
   for (const output of generated.outputs) {
     checkLimits(output, limits, diagnostics);

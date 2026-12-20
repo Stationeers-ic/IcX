@@ -1,5 +1,7 @@
 export { analyze, compile, type CompileOptions, type CompileResult } from "./compiler";
+export { IcX } from "./icx";
 export { STATIONEERS_GAME_LIMITS, type TargetLimits } from "./core/target";
+export type { MemoryUsage, ResourceUsage } from "./core/usage";
 export {
   environmentFromData,
   getDeviceDefinition,
