@@ -67,7 +67,7 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
       codeActionProvider: true,
       semanticTokensProvider: { legend: semanticTokensLegend, full: true },
     },
-    serverInfo: { name: "IcX Language Server", version: "0.3.0" },
+    serverInfo: { name: "IcX Language Server", version: "0.4.0" },
   };
 });
 
