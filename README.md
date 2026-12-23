@@ -311,6 +311,8 @@ var numeric = isNumber(value)
 
 Device checks accept pins, aliases, indirect references, registers, and variables containing a `ReferenceId`.
 
+The LSP provides localized hover documentation and context-aware completion for network targets, methods, channels, device indices, numeric arguments, and LogicType access checks.
+
 ## Conditionals and loops
 
 Curly braces are supported:

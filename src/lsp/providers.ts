@@ -89,6 +89,23 @@ const providerText = {
     debugDescription: "Prints values to the VS Code Debug Console.",
     debugNoCodegen:
       "Generates no IC10 instructions. Arrays are formatted as lists and shared values include their housing.",
+    network:
+      "Selects the network attached to a physical device port. Use read/write for channels and device/hasDevice for discovery.",
+    networkRead:
+      "Reads channel 0–7 through `l result device:port ChannelN`. Dynamic channels use `LogicType.Channel0 + channel`.",
+    networkWrite: "Writes a value to channel 0–7 through `s device:port ChannelN value`.",
+    networkDevice:
+      "Returns the ReferenceId at a network index through `get result device:port index`, or `-1` when absent.",
+    networkIsValid:
+      "Returns `1` when the channel contains a number, including an infinity, and `0` for `NaN`. Uses `l` + `snanz`.",
+    networkHasDevice:
+      "Returns `1` when a device exists at the network index. Uses `get` and compares the result with `-1`.",
+    isConnected:
+      "Returns `1` when the device is assigned through `sdse`. Accepts pins, aliases, indirect references, and ReferenceId values.",
+    canRead: "Returns `1` when the device supports reading the LogicType. Uses `bdnvl`.",
+    canWrite: "Returns `1` when the device supports writing the LogicType. Uses `bdnvs`.",
+    isNaN: "Returns `1` when the numeric expression evaluates to `NaN`. Uses `snan`.",
+    isNumber: "Returns `1` for any number, including infinities, and `0` for `NaN`. Uses `snanz`.",
   },
   ru: {
     arrayLength: "Количество элементов",
@@ -104,8 +121,50 @@ const providerText = {
     writesOne: "записывает 1",
     debugDescription: "Выводит значения в Debug Console VS Code.",
     debugNoCodegen: "Не создаёт инструкций IC10. Массивы выводятся списком, а shared-значения отмечаются housing.",
+    network:
+      "Выбирает сеть на физическом порту устройства. Методы read/write работают с каналами, device/hasDevice — с обнаружением устройств.",
+    networkRead:
+      "Читает канал 0–7 через `l result device:port ChannelN`. Динамический канал вычисляется как `LogicType.Channel0 + channel`.",
+    networkWrite: "Записывает значение в канал 0–7 через `s device:port ChannelN value`.",
+    networkDevice:
+      "Возвращает ReferenceId по сетевому индексу через `get result device:port index` либо `-1` при отсутствии устройства.",
+    networkIsValid:
+      "Возвращает `1`, если канал содержит число, включая бесконечности, и `0` для `NaN`. Использует `l` + `snanz`.",
+    networkHasDevice:
+      "Возвращает `1`, если устройство с сетевым индексом существует. Использует `get` и сравнение результата с `-1`.",
+    isConnected:
+      "Возвращает `1` для назначенного устройства через `sdse`. Принимает пины, alias, косвенные ссылки и ReferenceId.",
+    canRead: "Возвращает `1`, если устройство поддерживает чтение LogicType. Использует `bdnvl`.",
+    canWrite: "Возвращает `1`, если устройство поддерживает запись LogicType. Использует `bdnvs`.",
+    isNaN: "Возвращает `1`, если числовое выражение вычисляется в `NaN`. Использует `snan`.",
+    isNumber: "Возвращает `1` для любого числа, включая бесконечности, и `0` для `NaN`. Использует `snanz`.",
   },
 } as const;
+
+const NETWORK_METHOD_SIGNATURES = {
+  read: "network.read(channel) → value",
+  write: "network.write(channel, value)",
+  device: "network.device(index) → ReferenceId | -1",
+  isValid: "network.isValid(channel) → 0 | 1",
+  hasDevice: "network.hasDevice(index) → 0 | 1",
+} as const;
+
+const NETWORK_METHOD_TEXT = {
+  read: "networkRead",
+  write: "networkWrite",
+  device: "networkDevice",
+  isValid: "networkIsValid",
+  hasDevice: "networkHasDevice",
+} as const;
+
+const BUILTIN_CHECK_SIGNATURES: Record<keyof typeof BUILTIN_CHECK_ARITY, string> = {
+  isNaN: "isNaN(value) → 0 | 1",
+  isNumber: "isNumber(value) → 0 | 1",
+  isConnected: "isConnected(device) → 0 | 1",
+  canRead: "canRead(device, logic) → 0 | 1",
+  canWrite: "canWrite(device, logic) → 0 | 1",
+};
+
 const tokenTypes = [
   "keyword",
   "variable",
@@ -232,8 +291,10 @@ export function completions(
   if (hashItems) return hashItems;
   const batchItems = batchCompletions(before, result, offset);
   if (batchItems) return batchItems;
-  const networkItems = networkCompletions(before);
+  const networkItems = networkCompletions(before, result, offset, locale);
   if (networkItems) return networkItems;
+  const checkItems = checkCompletions(before, result, offset, locale);
+  if (checkItems) return checkItems;
   if (isRawIc10Line(before)) return raw;
   const memberMatch = before.match(/([A-Za-z_][A-Za-z0-9_]*|d[0-5]|db)\.[A-Za-z0-9_]*$/);
   if (memberMatch) {
@@ -320,14 +381,14 @@ export function completions(
     label: "network",
     kind: CompletionItemKind.Function,
     detail: "network(device, port).read/write/device/isValid/hasDevice",
+    documentation: { kind: MarkupKind.Markdown, value: providerText[locale].network },
   });
-  for (const name of Object.keys(BUILTIN_CHECK_ARITY)) {
-    const args =
-      name === "isConnected" ? "device" : name === "canRead" || name === "canWrite" ? "device, logic" : "value";
+  for (const name of Object.keys(BUILTIN_CHECK_ARITY) as (keyof typeof BUILTIN_CHECK_ARITY)[]) {
     items.push({
       label: name,
       kind: CompletionItemKind.Function,
-      detail: `${name}(${args}) → 0 | 1`,
+      detail: BUILTIN_CHECK_SIGNATURES[name],
+      documentation: { kind: MarkupKind.Markdown, value: providerText[locale][name] },
     });
   }
   for (const name of CONSTANT_NAMES) {
@@ -404,6 +465,8 @@ export function hover(
       };
     }
   }
+  const builtin = builtinHover(line, position.line, position.character, locale);
+  if (builtin) return builtin;
   const member = housing
     ? result.analysis.members.find((candidate) => candidate.span.start <= offset && offset <= candidate.span.end)
     : undefined;
@@ -632,6 +695,38 @@ export function formatting(document: TextDocument, _result: CompileResult, optio
   return [TextEdit.replace(Range.create(document.positionAt(0), document.positionAt(source.length)), formatted)];
 }
 
+function builtinHover(line: string, lineNumber: number, character: number, locale: Ic10Locale): Hover | undefined {
+  const identifier = /[A-Za-z_][A-Za-z0-9_]*/g;
+  let match: RegExpExecArray | null;
+  while ((match = identifier.exec(line)) !== null) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (character < start || character > end) continue;
+    const name = match[0];
+    let signature: string | undefined;
+    let description: string | undefined;
+    if (name === "network") {
+      signature = "network(device, port)";
+      description = providerText[locale].network;
+    } else if (isBuiltinCheckName(name)) {
+      signature = BUILTIN_CHECK_SIGNATURES[name];
+      description = providerText[locale][name];
+    } else {
+      const method = NETWORK_METHODS.find((candidate) => candidate === name);
+      if (method && /\bnetwork\s*\([^)]*\)\s*\.\s*$/.test(line.slice(0, start))) {
+        signature = NETWORK_METHOD_SIGNATURES[method];
+        description = providerText[locale][NETWORK_METHOD_TEXT[method]];
+      }
+    }
+    if (!signature || !description) return undefined;
+    return {
+      contents: { kind: MarkupKind.Markdown, value: `### ${signature}\n\n${description}` },
+      range: Range.create(lineNumber, start, lineNumber, end),
+    };
+  }
+  return undefined;
+}
+
 function propertyTokenModifiers(result: CompileResult, offset: number): number {
   const housing = housingAt(result.analysis, offset);
   const member = result.analysis.members.find((candidate) => candidate.property.span.start === offset);
@@ -747,20 +842,118 @@ function prefabCompletions(result: CompileResult): CompletionItem[] {
   }));
 }
 
-function networkCompletions(before: string): CompletionItem[] | undefined {
-  if (!/\bnetwork\s*\([^)]*\)\s*\.\s*[A-Za-z]*$/.test(before)) return undefined;
-  const signatures = {
-    read: "read(channel) → value",
-    write: "write(channel, value)",
-    device: "device(index) → ReferenceId | -1",
-    isValid: "isValid(channel) → 0 | 1",
-    hasDevice: "hasDevice(index) → 0 | 1",
-  };
-  return NETWORK_METHODS.map((label) => ({
+function networkCompletions(
+  before: string,
+  result: CompileResult,
+  offset: number,
+  locale: Ic10Locale,
+): CompletionItem[] | undefined {
+  if (/\bnetwork\s*\([^)]*\)\s*\.\s*[A-Za-z]*$/.test(before)) {
+    return NETWORK_METHODS.map((label) => ({
+      label,
+      kind: CompletionItemKind.Method,
+      detail: NETWORK_METHOD_SIGNATURES[label],
+      documentation: { kind: MarkupKind.Markdown, value: providerText[locale][NETWORK_METHOD_TEXT[label]] },
+    }));
+  }
+  const target = before.match(/\bnetwork\s*\(([^)]*)$/);
+  if (target) {
+    const index = callArgumentIndex(target[1]!);
+    if (index === 0) return deviceExpressionCompletions(result, offset, locale);
+    if (index === 1) return batchExpressionCompletions(result, offset);
+    return [];
+  }
+  const method = before.match(/\bnetwork\s*\([^)]*\)\s*\.\s*(read|write|device|isValid|hasDevice)\s*\((.*)$/);
+  if (!method) return undefined;
+  const index = callArgumentIndex(method[2]!);
+  const expressions = batchExpressionCompletions(result, offset);
+  if (["read", "write", "isValid"].includes(method[1]!) && index === 0) {
+    return uniqueCompletions([
+      ...Array.from({ length: 8 }, (_, channel) => ({
+        label: String(channel),
+        kind: CompletionItemKind.Value,
+        detail: `Channel${channel}`,
+      })),
+      ...expressions,
+    ]);
+  }
+  return expressions;
+}
+
+function checkCompletions(
+  before: string,
+  result: CompileResult,
+  offset: number,
+  locale: Ic10Locale,
+): CompletionItem[] | undefined {
+  const deviceCheck = before.match(/\b(isConnected|canRead|canWrite)\s*\(([^)]*)$/);
+  if (deviceCheck) {
+    const index = callArgumentIndex(deviceCheck[2]!);
+    if (index === 0) return deviceExpressionCompletions(result, offset, locale);
+    if (index === 1 && deviceCheck[1] !== "isConnected") {
+      return logicAccessCompletions(result, offset, deviceCheck[1]!, deviceCheck[2]!);
+    }
+    return [];
+  }
+  if (/\b(?:isNaN|isNumber)\s*\([^)]*$/.test(before)) return batchExpressionCompletions(result, offset);
+  return undefined;
+}
+
+function deviceExpressionCompletions(result: CompileResult, offset: number, locale: Ic10Locale): CompletionItem[] {
+  const housing = housingAt(result.analysis, offset);
+  if (!housing) return [];
+  const items: CompletionItem[] = ["d0", "d1", "d2", "d3", "d4", "d5", "db"].map((label) => ({
     label,
-    kind: CompletionItemKind.Method,
-    detail: signatures[label],
+    kind: CompletionItemKind.Reference,
+    detail: providerText[locale].device,
   }));
+  for (const alias of housing.aliases.values()) {
+    items.push({
+      label: alias.name,
+      kind: CompletionItemKind.Reference,
+      detail: `${providerText[locale].deviceAlias} → ${alias.target}`,
+    });
+  }
+  for (const symbol of visibleVariablesAt(result.analysis, housing, offset)) {
+    items.push({ label: symbol.name, kind: CompletionItemKind.Variable, detail: locationText(symbol) });
+  }
+  for (const register of Array.from({ length: 18 }, (_, index) => `r${index}`)) {
+    items.push({ label: register, kind: CompletionItemKind.Variable, detail: "ReferenceId register" });
+  }
+  return uniqueCompletions(items);
+}
+
+function logicAccessCompletions(result: CompileResult, offset: number, method: string, args: string): CompletionItem[] {
+  const housing = housingAt(result.analysis, offset);
+  const device = args.split(",", 1)[0]?.trim() ?? "";
+  const binding = housing && device ? deviceBindingForName(housing, device) : undefined;
+  const definition = binding ? getDeviceDefinition(binding.prefabName) : undefined;
+  const properties = definition?.properties ?? LOGIC_NAMES.map((name) => ({ name, canRead: true, canWrite: true }));
+  return uniqueCompletions([
+    ...properties
+      .filter((property) => (method === "canRead" ? property.canRead : property.canWrite))
+      .map((property) => ({
+        label: property.name,
+        kind: CompletionItemKind.Property,
+        detail: binding ? `LogicType · ${binding.prefabName}` : "LogicType",
+      })),
+    ...batchExpressionCompletions(result, offset),
+  ]);
+}
+
+function callArgumentIndex(args: string): number {
+  let index = 0;
+  let depth = 0;
+  let quote = "";
+  for (let offset = 0; offset < args.length; offset++) {
+    const char = args[offset]!;
+    if ((char === '"' || char === "'") && args[offset - 1] !== "\\") quote = quote === char ? "" : quote || char;
+    if (quote) continue;
+    if (char === "(" || char === "[") depth++;
+    else if (char === ")" || char === "]") depth = Math.max(0, depth - 1);
+    else if (char === "," && depth === 0) index++;
+  }
+  return index;
 }
 
 function batchCompletions(before: string, result: CompileResult, offset: number): CompletionItem[] | undefined {

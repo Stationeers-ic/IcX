@@ -153,6 +153,43 @@ var numeric = isNumb(5)`;
     expect(fixes).toEqual(["read", "isNumber"]);
   });
 
+  test("network API предлагает аргументы и показывает локализованный hover", async () => {
+    const completionAt = async (source: string, line = 0, locale: "en" | "ru" = "en") => {
+      const document = TextDocument.create("file:///network-arguments.icx", "icx", 1, source);
+      const result = await compile(source);
+      const character = source.split("\n")[line]!.length;
+      return completions(document, { line, character }, result, locale);
+    };
+
+    const devices = await completionAt("network(");
+    expect(devices.some((item) => item.label === "db")).toBeTrue();
+    expect(devices.some((item) => item.label === "d0")).toBeTrue();
+
+    const channels = await completionAt("var value = 1\nnetwork(db, 0).read(", 1);
+    expect(channels.some((item) => item.label === "0" && item.detail === "Channel0")).toBeTrue();
+    expect(channels.some((item) => item.label === "7" && item.detail === "Channel7")).toBeTrue();
+    expect(channels.some((item) => item.label === "value")).toBeTrue();
+
+    const logic = await completionAt("canRead(d0, ");
+    expect(logic.some((item) => item.label === "Temperature")).toBeTrue();
+    expect(logic.some((item) => item.label === "On")).toBeTrue();
+    const numeric = await completionAt("var value = 1\nisNaN(", 1);
+    expect(numeric.some((item) => item.label === "value")).toBeTrue();
+
+    const source = `var value = network(db, 0).read(0)
+var connected = isConnected(db)
+var numeric = isNaN(value)`;
+    const document = TextDocument.create("file:///network-hover.icx", "icx", 1, source);
+    const result = await compile(source);
+    expect(JSON.stringify(hover(document, { line: 0, character: 14 }, result))).toContain("network(device, port)");
+    expect(JSON.stringify(hover(document, { line: 0, character: 27 }, result))).toContain("l result");
+    expect(JSON.stringify(hover(document, { line: 1, character: 19 }, result))).toContain("sdse");
+    expect(JSON.stringify(hover(document, { line: 2, character: 16 }, result))).toContain("snan");
+
+    const russian = await completionAt("network(db, 0).", 0, "ru");
+    expect(JSON.stringify(russian[0]?.documentation)).toContain("Читает канал");
+  });
+
   test("shared completion, definition и rename связывают housing", async () => {
     const sharedSource = `housing Main {
  remote Storage via d5

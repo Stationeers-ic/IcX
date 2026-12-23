@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1] - 2026-12-23
+
+### Added
+
+- Context-aware completion for network devices, channels, numeric arguments, and LogicType access checks
+- English and Russian hover documentation for `network`, its methods, and all built-in predicates
+
 ## [0.4.0] - 2026-12-23
 
 ### Added
