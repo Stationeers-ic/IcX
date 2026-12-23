@@ -8,8 +8,11 @@ import type {
 } from "../analysis/analyzer";
 import { error, type Diagnostic, type SourceSpan } from "../core/diagnostics";
 import { batchMethodCall, type BatchMethodCall } from "../core/batch";
-import { CONSTANT_SET, isDeviceName, isRegisterName, MATH_FUNCTION_ARITY } from "../ic10-metadata";
-import type { Expression, Statement } from "../syntax/ast";
+import { isBuiltinCheckName, type BuiltinCheckName } from "../core/checks";
+import { evaluateConstExpression } from "../core/const-eval";
+import { networkMethodCall, type NetworkMethodCall } from "../core/network";
+import { CONSTANT_SET, isDeviceName, isLogicName, isRegisterName, MATH_FUNCTION_ARITY } from "../ic10-metadata";
+import type { CallExpression, Expression, Statement } from "../syntax/ast";
 import { calculateMemoryUsage, type MemoryUsage } from "../core/usage";
 import type { TargetLimits } from "../core/target";
 import { SCRATCH_REGISTERS } from "./locations";
@@ -412,6 +415,12 @@ class Generator {
     }
     if (expression.kind === "CallExpression" && expression.callee.kind === "MemberExpression") {
       const member = expression.callee;
+      const network = networkMethodCall(expression);
+      if (network) {
+        if (network.method.name === "write") this.emitNetworkWrite(network);
+        else this.emitNetworkExpression(network, "r14");
+        return;
+      }
       const batch = batchMethodCall(expression);
       if (batch) {
         if (batch.method.name === "read") this.emitBatchRead(batch, "r14");
@@ -871,29 +880,196 @@ class Generator {
     resultTarget: string | undefined,
     emitInstruction: (operands: string[]) => void,
   ): void {
-    const operands = expressions.map((expression) => this.batchDirectOperand(expression));
-    const indirect = expressions.flatMap((expression, index) => (operands[index] ? [] : [{ expression, index }]));
+    this.emitInstructionOperands(batch.expression, expressions, resultTarget, emitInstruction, (expression) =>
+      this.batchDirectOperand(expression),
+    );
+  }
+
+  private emitInstructionOperands(
+    expression: CallExpression,
+    expressions: Expression[],
+    resultTarget: string | undefined,
+    emitInstruction: (operands: string[]) => void,
+    directOperand: (expression: Expression, index: number) => string | undefined,
+  ): void {
+    const operands = expressions.map((item, index) => directOperand(item, index));
+    const indirect = expressions.flatMap((item, index) => (operands[index] ? [] : [{ expression: item, index }]));
     const scratch = ["r12", "r13", "r14", "r15"].slice(0, indirect.length);
     if (scratch.length) this.housing.needsStack = true;
-    for (const register of scratch) this.emit(`push ${register}`, batch.expression.span);
-    for (const { expression } of indirect) {
-      this.emitInto(expression, "r14");
-      this.emit("push r14", expression.span);
+    for (const register of scratch) this.emit(`push ${register}`, expression.span);
+    for (const { expression: item } of indirect) {
+      this.emitInto(item, "r14");
+      this.emit("push r14", item.span);
     }
     for (let index = indirect.length - 1; index >= 0; index--) {
       const register = scratch[index]!;
       operands[indirect[index]!.index] = register;
-      this.emit(`pop ${register}`, batch.expression.span);
+      this.emit(`pop ${register}`, expression.span);
     }
     emitInstruction(operands.map((operand) => operand ?? "0"));
     for (const register of [...scratch].reverse()) {
       const restore = register === resultTarget ? (resultTarget === "r14" ? "r15" : "r14") : register;
-      this.emit(`pop ${restore}`, batch.expression.span);
+      this.emit(`pop ${restore}`, expression.span);
     }
   }
 
   private batchDirectOperand(expression: Expression): string | undefined {
     if (expression.kind === "StringLiteral") return `HASH(${expression.raw})`;
+    return this.directOperand(expression);
+  }
+
+  private emitNetworkExpression(network: NetworkMethodCall, target: string): void {
+    switch (network.method.name) {
+      case "read":
+        this.emitNetworkRead(network, target);
+        return;
+      case "isValid":
+        this.emitNetworkRead(network, target);
+        this.emit(`snanz ${target} ${target}`, network.expression.span);
+        return;
+      case "device":
+        this.emitNetworkDevice(network, target);
+        return;
+      case "hasDevice":
+        this.emitNetworkDevice(network, target);
+        this.emit(`sne ${target} ${target} -1`, network.expression.span);
+        return;
+      default:
+        this.emit(`move ${target} 0`, network.expression.span);
+    }
+  }
+
+  private emitNetworkRead(network: NetworkMethodCall, target: string): void {
+    const channel = network.expression.arguments[0];
+    if (!channel) return;
+    const constant = this.networkConstant(channel);
+    this.emitInstructionOperands(
+      network.expression,
+      [channel],
+      target,
+      (operands) => {
+        if (constant === undefined) {
+          this.emit(`add ${operands[0]} ${operands[0]} LogicType.Channel0`, channel.span);
+        }
+        this.emit(`l ${target} ${this.networkReference(network)} ${operands[0]}`, network.expression.span);
+      },
+      () => (constant === undefined ? undefined : `Channel${constant}`),
+    );
+  }
+
+  private emitNetworkWrite(network: NetworkMethodCall): void {
+    const channel = network.expression.arguments[0];
+    const value = network.expression.arguments[1];
+    if (!channel || !value) return;
+    const constant = this.networkConstant(channel);
+    this.emitInstructionOperands(
+      network.expression,
+      [channel, value],
+      undefined,
+      (operands) => {
+        if (constant === undefined) {
+          this.emit(`add ${operands[0]} ${operands[0]} LogicType.Channel0`, channel.span);
+        }
+        this.emit(`s ${this.networkReference(network)} ${operands[0]} ${operands[1]}`, network.expression.span);
+      },
+      (expression, index) => {
+        if (index === 0) return constant === undefined ? undefined : `Channel${constant}`;
+        return this.directOperand(expression);
+      },
+    );
+  }
+
+  private emitNetworkDevice(network: NetworkMethodCall, target: string): void {
+    const index = network.expression.arguments[0];
+    if (!index) return;
+    this.emitInstructionOperands(
+      network.expression,
+      [index],
+      target,
+      (operands) =>
+        this.emit(`get ${target} ${this.networkReference(network)} ${operands[0]}`, network.expression.span),
+      (expression) => this.directOperand(expression),
+    );
+  }
+
+  private networkReference(network: NetworkMethodCall): string {
+    const device = network.target.arguments[0];
+    const port = network.target.arguments[1];
+    let name = device?.kind === "Identifier" ? device.name : "db";
+    const alias = device?.kind === "Identifier" ? this.housing.aliases.get(device.name) : undefined;
+    if (alias) name = alias.target;
+    return `${name}:${port ? (this.networkConstant(port) ?? 0) : 0}`;
+  }
+
+  private networkConstant(expression: Expression): number | undefined {
+    try {
+      return evaluateConstExpression(expression, new Map([...this.analysis.globalDefines, ...this.housing.defines]));
+    } catch {
+      return undefined;
+    }
+  }
+
+  private emitBuiltinCheck(
+    expression: Extract<Expression, { kind: "CallExpression" }>,
+    target: string,
+    name: BuiltinCheckName,
+  ): void {
+    if (name === "isNaN" || name === "isNumber") {
+      const argument = expression.arguments[0];
+      if (!argument) return;
+      const opcode = name === "isNaN" ? "snan" : "snanz";
+      const operand = this.directOperand(argument);
+      if (operand !== undefined) this.emit(`${opcode} ${target} ${operand}`, expression.span);
+      else {
+        this.emitInto(argument, target);
+        this.emit(`${opcode} ${target} ${target}`, expression.span);
+      }
+      return;
+    }
+    if (name === "isConnected") {
+      const device = expression.arguments[0];
+      if (!device) return;
+      this.emitInstructionOperands(
+        expression,
+        [device],
+        target,
+        (operands) => this.emit(`sdse ${target} ${operands[0]}`, expression.span),
+        (item) => this.checkDeviceOperand(item),
+      );
+      return;
+    }
+    const invalid = this.label("check_invalid");
+    const end = this.label("check_end");
+    this.emitInstructionOperands(
+      expression,
+      expression.arguments,
+      undefined,
+      (operands) =>
+        this.emit(
+          `${name === "canRead" ? "bdnvl" : "bdnvs"} ${operands[0]} ${operands[1]} ${invalid}`,
+          expression.span,
+        ),
+      (item, index) => (index === 0 ? this.checkDeviceOperand(item) : this.checkLogicOperand(item)),
+    );
+    this.emit(`move ${target} 1`, expression.span);
+    this.emit(`j ${end}`, expression.span);
+    this.emit(`${invalid}:`, expression.span);
+    this.emit(`move ${target} 0`, expression.span);
+    this.emit(`${end}:`, expression.span);
+  }
+
+  private checkDeviceOperand(expression: Expression): string | undefined {
+    if (expression.kind !== "Identifier") return undefined;
+    if (isDeviceName(expression.name) || isRegisterName(expression.name)) return expression.name;
+    const variable = this.referenceSymbols.get(this.key(expression.span));
+    if (variable) return variable.location?.kind === "register" ? variable.location.register : undefined;
+    const alias = this.housing.aliases.get(expression.name);
+    if (alias) return this.useAlias ? alias.name : alias.target;
+    return undefined;
+  }
+
+  private checkLogicOperand(expression: Expression): string | undefined {
+    if (expression.kind === "Identifier" && isLogicName(expression.name)) return `LogicType.${expression.name}`;
     return this.directOperand(expression);
   }
 
@@ -947,6 +1123,11 @@ class Generator {
   }
 
   private emitCall(expression: Extract<Expression, { kind: "CallExpression" }>, target: string): void {
+    const network = networkMethodCall(expression);
+    if (network) {
+      this.emitNetworkExpression(network, target);
+      return;
+    }
     const batch = batchMethodCall(expression);
     if (batch) {
       if (batch.method.name === "read") this.emitBatchRead(batch, target);
@@ -962,6 +1143,10 @@ class Generator {
     }
     if (expression.callee.kind !== "Identifier") return;
     const name = expression.callee.name;
+    if (isBuiltinCheckName(name)) {
+      this.emitBuiltinCheck(expression, target, name);
+      return;
+    }
     const functionSymbol = this.functionReferences.get(this.key(expression.callee.span));
     if (functionSymbol) {
       for (const [index, argument] of expression.arguments.entries()) {

@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Network channel reads/writes and device discovery through `network(device, port)`, including dynamic channels, `isValid`, and `hasDevice`
+- Boolean checks `isConnected`, `canRead`, `canWrite`, `isNaN`, and `isNumber`, with diagnostics, completion, semantic tokens, and English/Russian documentation
+
 ## [0.3.0] - 2026-12-20
 
 ### Added

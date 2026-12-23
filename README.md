@@ -258,6 +258,59 @@ batch("StructureFurnace", "Furnace").write(Activate, 1)
 
 Targets, modes, logic types, and values accept numeric expressions: variables, constants, registers, numeric literals, and `HASH()`/`STR()` calls. String targets are shorthand for `HASH("...")`; `batch.write` is a standalone statement. When an environment is loaded, completion uses the prefab's actual properties and Read/Write permissions. Inside `HASH("...")`, the LSP suggests catalog prefab names and device names from `.ic.json`.
 
+## Network ports, discovery and checks
+
+Use `network(device, port)` to select the network attached to a physical device port. The device can be `d0`–`d5`, `db`, an indirect reference such as `dr2`, or a device alias. The port must be a non-negative compile-time integer, including a `const` expression:
+
+```icx
+const dataPort = 0
+var request = network(db, dataPort).read(3)
+network(db, dataPort).write(3, 42)
+
+var index = 1
+var deviceId = network(db, dataPort).device(index)
+var found = network(db, dataPort).hasDevice(index)
+var initialized = network(db, dataPort).isValid(3)
+```
+
+| IcX                                        | Generated IC10 operation                 |
+| ------------------------------------------ | ---------------------------------------- |
+| `network(dev, port).read(channel)`         | `l result dev:port ChannelN`             |
+| `network(dev, port).write(channel, value)` | `s dev:port ChannelN value`              |
+| `network(dev, port).device(index)`         | `get result dev:port index`              |
+| `network(dev, port).isValid(channel)`      | Channel read followed by `snanz`         |
+| `network(dev, port).hasDevice(index)`      | `get` followed by `sne result result -1` |
+
+Channels are numbered `0`–`7`. Constant channels are checked at compile time and emitted as `Channel0`–`Channel7`. A dynamic channel is a numeric expression; the compiler adds `LogicType.Channel0` before the operation. Device indices and values can also be numeric expressions. `write` is a standalone statement, while the other methods return numbers.
+
+`device(index)` returns a `ReferenceId`, or `-1` when no device has that index. Enumeration order can change with network topology. `isValid(channel)` checks the channel value, returning `0` for `NaN` and `1` for any number, including infinities. Channels initially contain `NaN`, so a protocol should initialize them and check values before use.
+
+Aliases in network references are always expanded to their physical targets because IC10 does not support `alias:port` operands. This also applies with `use alias`:
+
+```icx
+use alias
+alias cable d0
+var value = network(cable, 0).read(0)  # l r0 d0:0 Channel0
+```
+
+General-purpose checks return `0` or `1` and can be used in expressions and conditions:
+
+```icx
+if isConnected(d0) && canRead(d0, Temperature) {
+  var temperature = d0.Temperature
+}
+
+var writable = canWrite(d1, On)
+var invalid = isNaN(value)
+var numeric = isNumber(value)
+```
+
+- `isConnected(device)` emits `sdse`; use `!isConnected(device)` for the inverse check.
+- `canRead(device, logic)` and `canWrite(device, logic)` use `bdnvl` and `bdnvs` to produce a Boolean result.
+- `isNaN(value)` and `isNumber(value)` emit `snan` and `snanz`.
+
+Device checks accept pins, aliases, indirect references, registers, and variables containing a `ReferenceId`.
+
 ## Conditionals and loops
 
 Curly braces are supported:

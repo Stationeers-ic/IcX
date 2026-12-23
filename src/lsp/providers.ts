@@ -36,6 +36,8 @@ import {
   type IcxDeviceProperty,
 } from "../environment";
 import { BATCH_MODES } from "../core/batch";
+import { BUILTIN_CHECK_ARITY, isBuiltinCheckName } from "../core/checks";
+import { NETWORK_METHODS } from "../core/network";
 import type { MemberExpression } from "../syntax/ast";
 import { formatIcx, type IcxFormatOptions } from "../formatting/formatter";
 import { rawIc10Completions, rawIc10Hover, type Ic10Locale, type RawIc10Analysis } from "./ic10-shared";
@@ -187,6 +189,7 @@ function quickFixReplacement(
     return closestProperty(current, [...(housing?.aliases.keys() ?? []), "d0", "d1", "d2", "d3", "d4", "d5", "db"]);
   }
   if (diagnostic.code === "ICX208") return closestProperty(current, LOGIC_NAMES);
+  if (diagnostic.code === "ICX210") return closestProperty(current, Object.keys(BUILTIN_CHECK_ARITY));
   if (diagnostic.code === "ICX240") {
     const prefabName = diagnostic.params.prefab;
     const definition = prefabName ? getDeviceDefinition(prefabName) : undefined;
@@ -200,6 +203,9 @@ function quickFixReplacement(
   if (diagnostic.code === "ICX264") return closestProperty(current, ["log", "warn", "error"]);
   if (diagnostic.code === "ICX270" && diagnostic.messageKey === "analysis.batchMethod") {
     return closestProperty(current, ["read", "write"]);
+  }
+  if (diagnostic.code === "ICX275" && diagnostic.messageKey === "analysis.networkMethod") {
+    return closestProperty(current, [...NETWORK_METHODS]);
   }
   if (diagnostic.code === "ICX271") return closestProperty(current, [...BATCH_MODES]);
   return undefined;
@@ -226,6 +232,8 @@ export function completions(
   if (hashItems) return hashItems;
   const batchItems = batchCompletions(before, result, offset);
   if (batchItems) return batchItems;
+  const networkItems = networkCompletions(before);
+  if (networkItems) return networkItems;
   if (isRawIc10Line(before)) return raw;
   const memberMatch = before.match(/([A-Za-z_][A-Za-z0-9_]*|d[0-5]|db)\.[A-Za-z0-9_]*$/);
   if (memberMatch) {
@@ -308,6 +316,20 @@ export function completions(
     kind: CompletionItemKind.Function,
     detail: 'batch("PrefabName"[, "DeviceName"]).read/write',
   });
+  items.push({
+    label: "network",
+    kind: CompletionItemKind.Function,
+    detail: "network(device, port).read/write/device/isValid/hasDevice",
+  });
+  for (const name of Object.keys(BUILTIN_CHECK_ARITY)) {
+    const args =
+      name === "isConnected" ? "device" : name === "canRead" || name === "canWrite" ? "device, logic" : "value";
+    items.push({
+      label: name,
+      kind: CompletionItemKind.Function,
+      detail: `${name}(${args}) → 0 | 1`,
+    });
+  }
   for (const name of CONSTANT_NAMES) {
     items.push({
       label: name,
@@ -563,7 +585,13 @@ export function semanticTokens(document: TextDocument, result: CompileResult): {
         const reference = findReferenceAt(result.analysis, offset);
         const before = text.slice(0, match.index).trimEnd();
         if (/^(?:HASH|STR)$/.test(value)) type = tokenTypes.indexOf("builtin");
-        else if (value === "batch" || INSTRUCTION_SET.has(value.toLowerCase())) type = tokenTypes.indexOf("function");
+        else if (
+          value === "batch" ||
+          value === "network" ||
+          isBuiltinCheckName(value) ||
+          INSTRUCTION_SET.has(value.toLowerCase())
+        )
+          type = tokenTypes.indexOf("function");
         else if (keywords.includes(value)) type = tokenTypes.indexOf("keyword");
         else if (reference?.symbol.kind === "variable") {
           type = tokenTypes.indexOf("variable");
@@ -716,6 +744,22 @@ function prefabCompletions(result: CompileResult): CompletionItem[] {
     kind: CompletionItemKind.Class,
     detail: "Device PrefabName",
     sortText: `${environmentPrefabs.has(prefabName) ? "1" : "2"}_${prefabName}`,
+  }));
+}
+
+function networkCompletions(before: string): CompletionItem[] | undefined {
+  if (!/\bnetwork\s*\([^)]*\)\s*\.\s*[A-Za-z]*$/.test(before)) return undefined;
+  const signatures = {
+    read: "read(channel) → value",
+    write: "write(channel, value)",
+    device: "device(index) → ReferenceId | -1",
+    isValid: "isValid(channel) → 0 | 1",
+    hasDevice: "hasDevice(index) → 0 | 1",
+  };
+  return NETWORK_METHODS.map((label) => ({
+    label,
+    kind: CompletionItemKind.Method,
+    detail: signatures[label],
   }));
 }
 

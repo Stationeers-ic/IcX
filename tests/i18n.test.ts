@@ -34,6 +34,15 @@ describe("IcX localization", () => {
     ).toBeTrue();
   });
 
+  test("localizes network diagnostics", async () => {
+    const source = "var value = network(db, 0).read(8)";
+    const english = await compile(source, { locale: "en" });
+    const russian = await compile(source, { locale: "ru" });
+    expect(english.diagnostics[0]?.message).toBe("Network channel must be an integer from 0 to 7");
+    expect(russian.diagnostics[0]?.message).toBe("Канал сети должен быть целым числом от 0 до 7");
+    expect(english.diagnostics[0]?.messageKey).toBe("analysis.networkChannel");
+  });
+
   test("localizes shared raw IC10 completion, hover and LSP diagnostics", async () => {
     const source = "add r0 r0 1\nvar value = pow(2)";
     const document = TextDocument.create("file:///localized.icx", "icx", 1, source);

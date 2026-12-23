@@ -1,6 +1,8 @@
 import { error, information, warning, type Diagnostic, type SourceSpan } from "../core/diagnostics";
 import { evaluateConstExpression, formatConstNumber } from "../core/const-eval";
 import { BATCH_MODES, batchMethodCall, isBatchMode, type BatchMethodCall } from "../core/batch";
+import { BUILTIN_CHECK_ARITY, isBuiltinCheckName, type BuiltinCheckName } from "../core/checks";
+import { NETWORK_METHODS, networkMethodCall, type NetworkMethodCall } from "../core/network";
 import {
   CONSTANT_SET,
   IC10_KEYWORDS,
@@ -321,7 +323,9 @@ class Analyzer {
         MATH_FUNCTION_ARITY[name] !== undefined ||
         name === "HASH" ||
         name === "STR" ||
-        name === "batch"
+        name === "batch" ||
+        name === "network" ||
+        isBuiltinCheckName(name)
       ) {
         this.diagnostics.push(error("ICX216", `Имя ${name} уже объявлено`, declaration.name.span, housing.name));
         continue;
@@ -920,6 +924,10 @@ class Analyzer {
       case "CallExpression": {
         if (expression.callee.kind === "Identifier") {
           const name = expression.callee.name;
+          if (isBuiltinCheckName(name)) {
+            this.validateBuiltinCheck(expression, context, name);
+            return;
+          }
           const functionSymbol = context.housing.functions.get(name);
           if (functionSymbol) {
             this.addReference(name, expression.callee.span, functionSymbol);
@@ -965,6 +973,11 @@ class Analyzer {
         }
         if (expression.callee.kind === "MemberExpression") {
           const callee = expression.callee;
+          const network = networkMethodCall(expression);
+          if (network) {
+            this.validateNetworkMethod(network, context, usage);
+            return;
+          }
           const batch = batchMethodCall(expression);
           if (batch) {
             this.validateBatchMethod(batch, context, usage);
@@ -1083,6 +1096,164 @@ class Analyzer {
         }
         return;
     }
+  }
+
+  private validateBuiltinCheck(
+    expression: Extract<Expression, { kind: "CallExpression" }>,
+    context: WalkContext,
+    name: BuiltinCheckName,
+  ): void {
+    const expected = BUILTIN_CHECK_ARITY[name];
+    if (expression.arguments.length !== expected) {
+      this.diagnostics.push(
+        error(
+          "ICX226",
+          `${name} ожидает аргументов: ${expected}, получено: ${expression.arguments.length}`,
+          expression.span,
+          context.housing.name,
+        ),
+      );
+    }
+    if (name === "isNaN" || name === "isNumber") {
+      for (const argument of expression.arguments) this.walkExpression(argument, context, "read");
+      return;
+    }
+    const device = expression.arguments[0];
+    if (device) this.walkDeviceOperand(device, context);
+    if (name === "isConnected") return;
+    const logic = expression.arguments[1];
+    if (!logic) return;
+    if (logic.kind === "Identifier" && isLogicName(logic.name)) {
+      if (device?.kind === "Identifier") {
+        const binding = deviceBindingForName(context.housing, device.name);
+        if (binding) {
+          this.validateDeviceProperty(
+            { kind: "MemberExpression", object: device, property: logic, span: expression.span },
+            binding,
+            name === "canRead" ? "read" : "write",
+            context.housing,
+          );
+        }
+      }
+      return;
+    }
+    this.walkExpression(logic, context, "read");
+  }
+
+  private validateNetworkMethod(network: NetworkMethodCall, context: WalkContext, usage: ExpressionUsage): void {
+    const targetArguments = network.target.arguments;
+    if (targetArguments.length !== 2) {
+      this.diagnostics.push(
+        error(
+          "ICX273",
+          "network ожидает устройство и статический номер порта",
+          network.target.span,
+          context.housing.name,
+        ),
+      );
+    }
+    const device = targetArguments[0];
+    if (device) this.walkDeviceOperand(device, context, true);
+    const port = targetArguments[1];
+    if (port) {
+      this.walkExpression(port, context, "read");
+      const value = this.networkConstant(port, context);
+      if (value === undefined || !Number.isInteger(value) || value < 0) {
+        this.diagnostics.push(
+          error(
+            "ICX274",
+            "Порт сети должен быть целым неотрицательным compile-time числом",
+            port.span,
+            context.housing.name,
+          ),
+        );
+      }
+    }
+    const method = network.method.name;
+    if (!NETWORK_METHODS.includes(method as (typeof NETWORK_METHODS)[number])) {
+      this.diagnostics.push(
+        error(
+          "ICX275",
+          `network поддерживает только методы ${NETWORK_METHODS.join(", ")}`,
+          network.method.span,
+          context.housing.name,
+        ),
+      );
+      return;
+    }
+    const expected = method === "write" ? 2 : 1;
+    if (network.expression.arguments.length !== expected) {
+      this.diagnostics.push(
+        error(
+          "ICX226",
+          `network.${method} ожидает аргументов: ${expected}, получено: ${network.expression.arguments.length}`,
+          network.expression.span,
+          context.housing.name,
+        ),
+      );
+    }
+    if (method === "write" && usage !== "statement") {
+      this.diagnostics.push(
+        error(
+          "ICX276",
+          "network.write допустим только как отдельная инструкция",
+          network.expression.span,
+          context.housing.name,
+        ),
+      );
+    }
+    const channel =
+      method === "read" || method === "write" || method === "isValid" ? network.expression.arguments[0] : undefined;
+    if (channel) {
+      this.walkExpression(channel, context, "read");
+      const value = this.networkConstant(channel, context);
+      if (value !== undefined && (!Number.isInteger(value) || value < 0 || value > 7)) {
+        this.diagnostics.push(
+          error("ICX277", "Канал сети должен быть целым числом от 0 до 7", channel.span, context.housing.name),
+        );
+      }
+    }
+    if (method === "write" && network.expression.arguments[1]) {
+      this.walkExpression(network.expression.arguments[1], context, "read");
+    }
+    if (method === "device" || method === "hasDevice") {
+      const index = network.expression.arguments[0];
+      if (index) this.walkExpression(index, context, "read");
+    }
+  }
+
+  private networkConstant(expression: Expression, context: WalkContext): number | undefined {
+    try {
+      return evaluateConstExpression(expression, new Map([...this.globalDefines, ...context.housing.defines]));
+    } catch {
+      return undefined;
+    }
+  }
+
+  private walkDeviceOperand(expression: Expression, context: WalkContext, network = false): void {
+    if (expression.kind === "Identifier") {
+      const variable = this.resolveVariable(context.scope, expression.name);
+      if (variable) {
+        this.addReference(variable.name, expression.span, variable);
+        return;
+      }
+      const alias = context.housing.aliases.get(expression.name);
+      if (alias) {
+        this.addReference(alias.name, expression.span, alias);
+        return;
+      }
+      if (isDeviceName(expression.name) || isRegisterName(expression.name)) return;
+    }
+    this.diagnostics.push(
+      error(
+        network ? "ICX273" : "ICX278",
+        network
+          ? "Сетевое устройство должно быть dN, db, drN или известным alias"
+          : "Ожидается устройство, alias, косвенная ссылка или регистр с ReferenceId",
+        expression.span,
+        context.housing.name,
+      ),
+    );
   }
 
   private validateBatchMethod(batch: BatchMethodCall, context: WalkContext, usage: ExpressionUsage): void {

@@ -258,6 +258,59 @@ batch("StructureFurnace", "Furnace").write(Activate, 1)
 
 Цели, режимы, LogicType и значения принимают числовые выражения: переменные, константы, регистры, числовые литералы и вызовы `HASH()`/`STR()`. Строковая цель является сокращением для `HASH("...")`, а `batch.write` используется как отдельная инструкция. При загруженном окружении автодополнение учитывает фактические свойства prefab и права Read/Write. Внутри `HASH("...")` LSP предлагает PrefabName из каталога и имена устройств из `.ic.json`.
 
+## Сетевые порты, обнаружение устройств и проверки
+
+`network(device, port)` выбирает сеть на физическом порту устройства. Устройством может быть `d0`–`d5`, `db`, косвенная ссылка вроде `dr2` или device alias. Порт должен быть целым неотрицательным compile-time числом, включая выражение с `const`:
+
+```icx
+const dataPort = 0
+var request = network(db, dataPort).read(3)
+network(db, dataPort).write(3, 42)
+
+var index = 1
+var deviceId = network(db, dataPort).device(index)
+var found = network(db, dataPort).hasDevice(index)
+var initialized = network(db, dataPort).isValid(3)
+```
+
+| IcX                                        | Генерируемая операция IC10          |
+| ------------------------------------------ | ----------------------------------- |
+| `network(dev, port).read(channel)`         | `l result dev:port ChannelN`        |
+| `network(dev, port).write(channel, value)` | `s dev:port ChannelN value`         |
+| `network(dev, port).device(index)`         | `get result dev:port index`         |
+| `network(dev, port).isValid(channel)`      | Чтение канала, затем `snanz`        |
+| `network(dev, port).hasDevice(index)`      | `get`, затем `sne result result -1` |
+
+Каналы нумеруются от `0` до `7`. Константный канал проверяется при компиляции и записывается как `Channel0`–`Channel7`. Динамический канал задаётся числовым выражением; перед операцией компилятор добавляет `LogicType.Channel0`. Индексы устройств и записываемые значения также принимают числовые выражения. `write` используется как отдельная инструкция, остальные методы возвращают числа.
+
+`device(index)` возвращает `ReferenceId` либо `-1`, если устройства с таким индексом нет. Порядок enumeration может меняться вместе с топологией сети. `isValid(channel)` проверяет значение канала: возвращает `0` для `NaN` и `1` для любого числа, включая бесконечности. Начальное значение канала — `NaN`, поэтому протокол должен инициализировать каналы и проверять значения перед использованием.
+
+Alias в сетевой ссылке всегда разворачивается в физическую цель, поскольку IC10 не поддерживает операнд `alias:port`. Это действует и с `use alias`:
+
+```icx
+use alias
+alias cable d0
+var value = network(cable, 0).read(0)  # l r0 d0:0 Channel0
+```
+
+Общие проверки возвращают `0` или `1` и работают в выражениях и условиях:
+
+```icx
+if isConnected(d0) && canRead(d0, Temperature) {
+  var temperature = d0.Temperature
+}
+
+var writable = canWrite(d1, On)
+var invalid = isNaN(value)
+var numeric = isNumber(value)
+```
+
+- `isConnected(device)` создаёт `sdse`; обратная проверка записывается как `!isConnected(device)`.
+- `canRead(device, logic)` и `canWrite(device, logic)` используют `bdnvl` и `bdnvs` для получения логического результата.
+- `isNaN(value)` и `isNumber(value)` создают `snan` и `snanz`.
+
+Проверки устройств принимают пины, alias, косвенные ссылки, регистры и переменные с `ReferenceId`.
+
 ## Условия и циклы
 
 Допустимы фигурные скобки:

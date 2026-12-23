@@ -131,6 +131,20 @@ batch("StructureFurnace", "Furnace").write(Activate, 1)`;
     expect((await compile(formatted)).diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);
   });
 
+  test("форматирует network и встроенные предикаты", async () => {
+    const source = `var value=network(db,0).read(3)
+network(db,0).write(3,value+1)
+var valid=network(db,0).isValid(3)
+var connected=isConnected(db)&&isNumber(value)`;
+    const formatted = `var value = network(db, 0).read(3)
+var valid = network(db, 0).isValid(3)
+var connected = isConnected(db) && isNumber(value)
+network(db, 0).write(3, value + 1)`;
+    expect(formatIcx(source)).toBe(formatted);
+    expect(formatIcx(formatted)).toBe(formatted);
+    expect((await compile(formatted)).diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);
+  });
+
   test("LSP использует FormattingOptions", async () => {
     const source = "if true {\nvar a=1\n}";
     const document = TextDocument.create("file:///format.icx", "icx", 1, source);

@@ -567,6 +567,48 @@ fixed(
   "batch.write is valid only as a standalone statement",
   "batch.write допустим только как отдельная инструкция",
 );
+fixed(
+  "ICX273",
+  "analysis.networkTarget",
+  "network expects a device and a static port number",
+  "network ожидает устройство и статический номер порта",
+);
+fixed(
+  "ICX273",
+  "analysis.networkDevice",
+  "Network device must be dN, db, drN, or a known alias",
+  "Сетевое устройство должно быть dN, db, drN или известным alias",
+);
+fixed(
+  "ICX274",
+  "analysis.networkPort",
+  "Network port must be a non-negative compile-time integer",
+  "Порт сети должен быть целым неотрицательным compile-time числом",
+);
+fixed(
+  "ICX275",
+  "analysis.networkMethod",
+  "network supports only read, write, device, isValid, hasDevice methods",
+  "network поддерживает только методы read, write, device, isValid, hasDevice",
+);
+fixed(
+  "ICX276",
+  "analysis.networkWriteStatement",
+  "network.write is valid only as a standalone statement",
+  "network.write допустим только как отдельная инструкция",
+);
+fixed(
+  "ICX277",
+  "analysis.networkChannel",
+  "Network channel must be an integer from 0 to 7",
+  "Канал сети должен быть целым числом от 0 до 7",
+);
+fixed(
+  "ICX278",
+  "analysis.checkDevice",
+  "Expected a device, alias, indirect reference, or register with ReferenceId",
+  "Ожидается устройство, alias, косвенная ссылка или регистр с ReferenceId",
+);
 
 fixed(
   "ICX301",

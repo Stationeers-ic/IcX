@@ -118,6 +118,41 @@ var value = batch("StructureFurnace").read(Averag, Temperature)`;
     expect(actions[0]?.diagnostics?.[0]?.code).toBe("ICX206");
   });
 
+  test("network completion, predicates, semantic tokens и quick fixes", async () => {
+    const completionSource = "var value = network(db, 0).";
+    const completionDocument = TextDocument.create("file:///network.icx", "icx", 1, completionSource);
+    const completionResult = await compile(completionSource);
+    const methods = completions(completionDocument, { line: 0, character: completionSource.length }, completionResult);
+    expect(methods.map((item) => item.label)).toEqual(["read", "write", "device", "isValid", "hasDevice"]);
+
+    const globalSource = "var value = 1";
+    const globalDocument = TextDocument.create("file:///network-global.icx", "icx", 1, globalSource);
+    const globalResult = await compile(globalSource);
+    const globals = completions(globalDocument, { line: 0, character: 0 }, globalResult);
+    expect(globals.some((item) => item.label === "network")).toBeTrue();
+    expect(globals.some((item) => item.label === "isConnected")).toBeTrue();
+    expect(globals.some((item) => item.label === "canWrite")).toBeTrue();
+
+    const source = `var value = network(db, 0).read(0)
+var connected = isConnected(db)
+var numeric = isNaN(value)`;
+    const document = TextDocument.create("file:///network-tokens.icx", "icx", 1, source);
+    const result = await compile(source);
+    const tokens = decodedTokens(document, semanticTokens(document, result).data);
+    expect(tokens).toContainEqual({ value: "network", type: "function" });
+    expect(tokens).toContainEqual({ value: "isConnected", type: "function" });
+    expect(tokens).toContainEqual({ value: "isNaN", type: "function" });
+
+    const invalidSource = `network(db, 0).raed(0)
+var numeric = isNumb(5)`;
+    const invalidDocument = TextDocument.create("file:///network-fixes.icx", "icx", 1, invalidSource);
+    const invalidResult = await compile(invalidSource);
+    const fixes = codeActions(invalidDocument, invalidResult).map(
+      (action) => action.edit?.changes?.[invalidDocument.uri]?.[0]?.newText,
+    );
+    expect(fixes).toEqual(["read", "isNumber"]);
+  });
+
   test("shared completion, definition и rename связывают housing", async () => {
     const sharedSource = `housing Main {
  remote Storage via d5
